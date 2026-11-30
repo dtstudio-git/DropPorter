@@ -1,5 +1,7 @@
 # Drop Porter
 
+**日本語** | [English](README.en.md)
+
 **Windows PCとiPhoneなどのAirDrop対応機器の間で、写真や動画、書類などのファイルを送受信できます。**
 
 現在対応しているWi-Fi子機はArcher TX10UB NanoとArcher TX20U Nano V1の2機種です。Bluetoothも必要です。
