@@ -49,8 +49,6 @@ ZIPを展開し、子機をPCに接続してから `DropPorter.exe` を起動し
 MSBuild.exe tools/DropPorterWpf.proj
 ```
 
-ビルドしたアプリは `tools\human-check.cmd` から起動できます。
-
 ## ライセンス
 
 Drop Porter本体はMITライセンスです。[LICENSE](LICENSE)
