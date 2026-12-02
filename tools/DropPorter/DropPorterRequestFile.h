@@ -1,6 +1,8 @@
 #pragma once
 
+#include <windows.h>
 #include <algorithm>
+#include <cstdint>
 #include <string>
 #include <string_view>
 
@@ -11,6 +13,7 @@ inline constexpr char FilePath[] = "filePath";
 inline constexpr char FilePaths[] = "filePaths";
 inline constexpr char CandidateName[] = "candidateName";
 inline constexpr char OwnerPid[] = "ownerPid";
+inline constexpr char OwnerCreationTime[] = "ownerCreationTime";
 inline constexpr char Mode[] = "mode";
 inline constexpr char Transport[] = "transport";
 inline constexpr char WideChannelMhz[] = "wideChannelMhz";
@@ -44,6 +47,19 @@ inline bool ValidDirectory(std::wstring_view name) {
 
 inline std::string Field(std::string_view name) {
     return "\"" + std::string(name) + "\": ";
+}
+
+inline std::uint64_t ProcessCreationTime(HANDLE process) noexcept {
+    FILETIME created{}, exited{}, kernel{}, user{};
+    if (!GetProcessTimes(process, &created, &exited, &kernel, &user)) return 0;
+    return (static_cast<std::uint64_t>(created.dwHighDateTime) << 32) | created.dwLowDateTime;
+}
+
+inline std::string OwnerProcessFields() {
+    auto fields = Field(OwnerPid) + std::to_string(GetCurrentProcessId());
+    if (const auto created = ProcessCreationTime(GetCurrentProcess()))
+        fields += ",\n  " + Field(OwnerCreationTime) + std::to_string(created);
+    return fields;
 }
 
 }

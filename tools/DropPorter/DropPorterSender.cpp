@@ -2,7 +2,8 @@
 
 namespace dropporter {
 
-SenderController::SenderController(ShareLifecycle& lifecycle, TransferView& view) : lifecycle_(lifecycle), view_(view) {}
+SenderController::SenderController(ShareLifecycle& lifecycle, TransferView& view, bool mayKeepRadio, UiLanguage language)
+    : mayKeepRadio_(mayKeepRadio), language_(language), lifecycle_(lifecycle), view_(view) {}
 
 bool SenderController::CanRefreshTargets() const {return running_&&selectingTarget_&&targetRound_&&!targetSubmitted_&&!refreshingTargets_&&!cancellationRequested_;}
 
@@ -61,22 +62,28 @@ void SenderController::SelectFile(const std::filesystem::path& path) {
 const std::vector<std::filesystem::path>& SenderController::SelectedFiles() const noexcept { return selectedFiles_; }
 
 std::wstring SenderController::SelectionSizeText() const {
-    return selectedBytes_ ? L"合計 " + FormatBytes(*selectedBytes_) : L"";
+    return selectedBytes_ ? Localize(language_, L"合計 ", L"Total ") + FormatBytes(*selectedBytes_) : L"";
 }
 
 void SenderController::SelectFiles(std::vector<std::filesystem::path> paths) {
     if (!CanChooseFiles()) return;
     std::wstring error;
     std::uint64_t bytes = 0;
-    const bool valid = ValidateSelectedFiles(paths, bytes, error);
-    if (running_ && !paths.empty() && !valid) {
+    const bool valid = ValidateSelectedFiles(paths, bytes, error, language_);
+    ApplyFileSelection(std::move(paths), valid ? std::optional(bytes) : std::nullopt, std::move(error));
+}
+
+void SenderController::ApplyFileSelection(std::vector<std::filesystem::path> paths,
+        std::optional<std::uint64_t> bytes, std::wstring error) {
+    if (!CanChooseFiles()) return;
+    if (running_ && !paths.empty() && !bytes) {
         ReportUiError(std::move(error));
         return;
     }
 
     selectedFiles_=std::move(paths);
     view_.SetControlText(TransferField::FilePath,selectedFiles_.empty()?L"":selectedFiles_.front().wstring());
-    selectedBytes_=valid?std::optional<std::uint64_t>(bytes):std::nullopt;
+    selectedBytes_ = bytes;
     showSearchHelpAfterResult_ = false;
     if (!running_) {
         result_ = {};
@@ -86,7 +93,7 @@ void SenderController::SelectFiles(std::vector<std::filesystem::path> paths) {
     currentDetails_.clear();
     view_.SetControlText(TransferField::Details, currentDetails_);
     if (running_) TargetSelectionChanged();
-    else view_.EnableControl(TransferField::PrimaryAction, valid);
+    else view_.EnableControl(TransferField::PrimaryAction, bytes.has_value());
 }
 
 void SenderController::TargetSelectionChanged() {
@@ -99,7 +106,7 @@ void SenderController::StartSend() {
     if (running_ || starting_ || selectedFiles_.empty()) return;
     sendCompleted_=false;
     if (lifecycle_.active != Operation::None) {
-        currentStatus_ = L"受信処理中です。受信を停止すると送信できます。";
+        currentStatus_ = Localize(language_, L"受信中です。受信を停止すると送信できます。", L"A receive is in progress. Stop it before sending files.");
         view_.SetControlText(TransferField::Status, currentStatus_);
         return;
     }
@@ -113,7 +120,7 @@ void SenderController::StartSend() {
     view_.SetControlText(TransferField::Details, currentDetails_);
     std::wstring validationError;
     std::uint64_t bytes = 0;
-    if (!ValidateSelectedFiles(selectedFiles_, bytes, validationError)) {
+    if (!ValidateSelectedFiles(selectedFiles_, bytes, validationError, language_)) {
         selectedBytes_.reset();
         view_.EnableControl(TransferField::PrimaryAction, FALSE);
         currentStatus_ = validationError;
@@ -124,13 +131,13 @@ void SenderController::StartSend() {
 
     const auto runtime = FindRuntimeExecutable();
     if (!runtime) {
-        currentStatus_ = L"送信を開始できませんでした。配布ファイルをすべて展開し直してください。";
+        currentStatus_ = Localize(language_, L"送信を開始できませんでした。Drop Porterのファイルをすべて展開し直してください。", L"Couldn't start sending. Extract all the Drop Porter files again.");
         view_.SetControlText(TransferField::Status, currentStatus_);
         return;
     }
     const auto artifacts = UserSessionDirectory();
     if (artifacts.empty()) {
-        currentStatus_ = SendStartFailure;
+        currentStatus_ = SendStartFailure(language_);
         view_.SetControlText(TransferField::Status, currentStatus_);
         return;
     }
@@ -138,7 +145,7 @@ void SenderController::StartSend() {
     std::error_code filesystemError;
     std::filesystem::create_directories(artifacts, filesystemError);
     if (filesystemError) {
-        currentStatus_ = SendStartFailure;
+        currentStatus_ = SendStartFailure(language_);
         view_.SetControlText(TransferField::Status, currentStatus_);
         return;
     }
@@ -158,7 +165,7 @@ void SenderController::StartSend() {
         token.clear();
     }
     if (token.empty() || requestDirectory_.empty()) {
-        currentStatus_ = SendStartFailure;
+        currentStatus_ = SendStartFailure(language_);
         view_.SetControlText(TransferField::Status, currentStatus_);
         return;
     }
@@ -170,10 +177,11 @@ void SenderController::StartSend() {
     cancelFile_ = requestDirectory_ / session_markers::CancelFileName;
     const auto candidateName = Utf8(request_file::Candidate(token));
     const std::string request = "{\n  " + request_file::Field(request_file::Mode) + '"' + request_file::SendMode +
-        "\",\n  " + WideChannelRequestField() + KeepRadioRequestField() + request_file::Field(request_file::CandidateName) + '"' + candidateName +
-        "\",\n  " + request_file::Field(request_file::OwnerPid) + std::to_string(GetCurrentProcessId()) + "\n}\n";
+        "\",\n  " + WideChannelRequestField() + (mayKeepRadio_ ? KeepRadioRequestField() : std::string{}) +
+        request_file::Field(request_file::CandidateName) + '"' + candidateName +
+        "\",\n  " + request_file::OwnerProcessFields() + "\n}\n";
     if (!WriteNewFile(requestFile_, request)) {
-        currentStatus_ = SendStartFailure;
+        currentStatus_ = SendStartFailure(language_);
         view_.SetControlText(TransferField::Status, currentStatus_);
         return;
     }
@@ -181,7 +189,7 @@ void SenderController::StartSend() {
     LogDiscoveryTiming("request_written");
     const std::wstring parameters = L"--request " + QuoteWindowsArgument(requestFile_.wstring());
     if (parameters.size() > 32760) {
-        currentStatus_ = L"送信を開始できませんでした。";
+        currentStatus_ = Localize(language_, L"送信を開始できませんでした。", L"Couldn't start sending.");
         view_.SetControlText(TransferField::Status, currentStatus_);
         return;
     }
@@ -193,11 +201,11 @@ void SenderController::StartSend() {
     if (!view_.StartPolling()) {
         starting_ = false;
         view_.OperationFinished(Operation::Send, true);
-        currentStatus_ = L"送信を開始できませんでした。Drop Porterを開き直してください。";
+        currentStatus_ = Localize(language_, L"送信を開始できませんでした。Drop Porterを開き直してください。", L"Couldn't start sending. Close and reopen Drop Porter.");
         view_.SetControlText(TransferField::Status, currentStatus_);
         return;
     }
-    currentStatus_ = L"権限確認を待っています。";
+    currentStatus_ = Localize(language_, L"管理者の許可を待っています。", L"Waiting for administrator approval.");
     view_.SetControlText(TransferField::Status, currentStatus_);
     HANDLE process = nullptr;
     DWORD launchError = ERROR_SUCCESS;
@@ -223,7 +231,7 @@ void SenderController::CompleteLaunch(bool launched, HANDLE process, DWORD error
         starting_ = false;
         view_.EnableControl(TransferField::Cancel, false);
         view_.OperationFinished(Operation::Send, true);
-        currentStatus_ = error == ERROR_CANCELLED ? L"送信を開始しませんでした。" : SendStartFailure;
+        currentStatus_ = error == ERROR_CANCELLED ? Localize(language_, L"送信を開始しませんでした。", L"Sending didn't start.") : SendStartFailure(language_);
         view_.SetControlText(TransferField::Status, currentStatus_);
         view_.SetControlText(TransferField::Details, currentDetails_);
         return;
@@ -233,8 +241,8 @@ void SenderController::CompleteLaunch(bool launched, HANDLE process, DWORD error
     starting_ = false;
     running_ = true;
     cancellationRequested_ = false;
-    currentStatus_ = childProcess_ ? SendPhaseText(supervisor::Phase::Preparing,false) :
-        L"送信の準備を中止します。";
+    currentStatus_ = childProcess_ ? SendPhaseText(supervisor::Phase::Preparing,false, language_) :
+        Localize(language_, L"送信の準備を中止しています。", L"Cancelling send setup.");
     currentDetails_.clear();
     view_.EnableControl(TransferField::ChooseFile, CanChooseFiles());
     view_.EnableControl(TransferField::PrimaryAction, FALSE);
@@ -242,7 +250,7 @@ void SenderController::CompleteLaunch(bool launched, HANDLE process, DWORD error
     view_.SetControlText(TransferField::Status, currentStatus_);
     view_.SetControlText(TransferField::Details, currentDetails_);
     if (!childProcess_) {
-        currentDetails_ = L"この画面を開いたままお待ちください。";
+        currentDetails_ = Localize(language_, L"この画面を開いたままお待ちください。", L"Keep this window open while you wait.");
         view_.SetControlText(TransferField::Details, currentDetails_);
         RequestCancel();
     }
@@ -256,7 +264,7 @@ void SenderController::RefreshTargets() {
     if(!CanRefreshTargets())return;
     const auto marker=target_files::RefreshName(refreshGeneration_ + 1);
     if(!PublishLocalFile(requestDirectory_ / marker, target_files::RefreshContent, false)) {
-        currentDetails_=L"送信先を再読み込みできませんでした。";
+        currentDetails_=Localize(language_, L"送信先を再読み込みできませんでした。", L"Couldn't refresh the list of nearby devices.");
         view_.SetControlText(TransferField::Details,currentDetails_);
         return;
     }
@@ -266,7 +274,7 @@ void SenderController::RefreshTargets() {
     view_.ShowTargets({},-1);
     view_.EnableControl(TransferField::PrimaryAction,false);view_.EnableControl(TransferField::Target,false);
     currentDetails_.clear();view_.SetControlText(TransferField::Details,currentDetails_);
-    currentStatus_=L"送信先を再読み込みしています。";view_.SetControlText(TransferField::Status,currentStatus_);
+    currentStatus_=Localize(language_, L"送信先を再読み込みしています。", L"Refreshing nearby devices.");view_.SetControlText(TransferField::Status,currentStatus_);
 }
 
 void SenderController::SubmitTarget() {
@@ -275,7 +283,7 @@ void SenderController::SubmitTarget() {
     if(row<0||static_cast<std::size_t>(row)>=targets_.size()||!targetRound_)return;
     std::wstring error;
     std::uint64_t bytes = 0;
-    if (!ValidateSelectedFiles(selectedFiles_, bytes, error)) {
+    if (!ValidateSelectedFiles(selectedFiles_, bytes, error, language_)) {
         ReportUiError(std::move(error));
         return;
     }
@@ -286,7 +294,7 @@ void SenderController::SubmitTarget() {
         const auto path = absolute.native();
         const auto utf8 = Utf8(path);
         if (pathError || !tx10ub::send_files::ValidPath(path) || utf8.empty()) {
-            ReportUiError(L"選択したファイルは送信できません。選び直してください。");
+            ReportUiError(Localize(language_, L"選んだファイルは送信できません。選び直してください。", L"These files can't be sent. Choose them again."));
             return;
         }
         selection += '\n';
@@ -294,7 +302,7 @@ void SenderController::SubmitTarget() {
     }
     const auto path=requestDirectory_/target_files::CommittedSelectionName;
     if (!PublishLocalFile(path, selection, false)) {
-        currentDetails_=L"選んだ端末への送信を開始できませんでした。キャンセルしてから、もう一度お試しください。";
+        currentDetails_=Localize(language_, L"選んだ端末への送信を開始できませんでした。キャンセルしてからもう一度お試しください。", L"Couldn't start sending to that device. Select Cancel, then try again.");
         view_.SetControlText(TransferField::Details,currentDetails_);return;
     }
     targetSubmitted_=true;
@@ -304,20 +312,20 @@ void SenderController::SubmitTarget() {
     view_.SetControlText(TransferField::Details, currentDetails_);
     view_.EnableControl(TransferField::ChooseFile,FALSE);
     view_.EnableControl(TransferField::Target,FALSE);view_.EnableControl(TransferField::PrimaryAction,FALSE);
-    currentStatus_=L"選択したデバイスに接続しています。";
+    currentStatus_=Localize(language_, L"選んだ端末に接続しています。", L"Connecting to the selected device.");
     view_.SetControlText(TransferField::Status,currentStatus_);
 }
 
 void SenderController::UpdateTargets() {
     if (targetSubmitted_) return;
     if(const auto text=ReadSmallTextFile(requestDirectory_/target_files::ListName);text&&*text!=targetSnapshot_) {
-        if(auto list=ParseTargetList(*text);list&&list->refresh==refreshGeneration_) {
+        if(auto list=ParseTargetList(*text, language_);list&&list->refresh==refreshGeneration_) {
             const int current=view_.SelectedTarget();
             const auto selected=refreshingTargets_?refreshSelection_:
                 current>=0&&static_cast<std::size_t>(current)<targets_.size()?targets_[current].id:0;
             refreshingTargets_=false;
             const auto sessions=UserSessionDirectory();
-            if(!sessions.empty())ApplyRememberedTargetNames(sessions.parent_path()/L"target-names.txt",list->rows);
+            if(!sessions.empty())ApplyRememberedTargetNames(sessions.parent_path()/L"target-names.txt",list->rows, language_);
             targetSnapshot_=*text;targetRound_=list->round;targets_=std::move(list->rows);
             int next=-1;
             for(std::size_t i=0;i<targets_.size();++i) if(targets_[i].id==selected) next=static_cast<int>(i);
@@ -330,7 +338,7 @@ void SenderController::UpdateTargets() {
             }
         }
     }
-    view_.SetControlText(TransferField::PrimaryAction,L"送信");
+    view_.SetControlText(TransferField::PrimaryAction,Localize(language_, L"送信", L"Send"));
     view_.EnableControl(TransferField::Target,CanRefreshTargets());
     TargetSelectionChanged();
 }
@@ -338,12 +346,12 @@ void SenderController::UpdateTargets() {
 void SenderController::RequestCancel() {
     if (!running_ || cancellationRequested_) return;
     if (!WriteCancelMarker(cancelFile_)) {
-        currentStatus_ = L"送信を止められませんでした。まだ送信中なら、もう一度「キャンセル」を押してください。";
+        currentStatus_ = Localize(language_, L"送信を止められませんでした。まだ送信中なら、もう一度「キャンセル」を押してください。", L"Couldn't stop the send. If it's still in progress, select Cancel again.");
         view_.SetControlText(TransferField::Status, currentStatus_);
         return;
     }
     cancellationRequested_ = true;
-    currentStatus_ = L"送信を中止しています。しばらくお待ちください。";
+    currentStatus_ = Localize(language_, L"送信をキャンセルしています。", L"Cancelling the send.");
     view_.EnableControl(TransferField::ChooseFile,FALSE);
     view_.EnableControl(TransferField::Target,FALSE);
     view_.EnableControl(TransferField::PrimaryAction,FALSE);
@@ -366,9 +374,9 @@ void SenderController::PollChild() {
             selectingTarget_=phase==supervisor::Phase::Selecting;
             if(selectingTarget_)UpdateTargets();
             else {view_.EnableControl(TransferField::Target,FALSE);view_.EnableControl(TransferField::PrimaryAction,FALSE);}
-            auto label=SendPhaseText(phase,targetSubmitted_);
-            if(refreshingTargets_&&(selectingTarget_||phase==supervisor::Phase::Discovering))label=L"送信先を再読み込みしています。";
-            else if(selectingTarget_&&!targetSubmitted_&&targets_.empty()) label=L"送信先を探しています。";
+            auto label=SendPhaseText(phase,targetSubmitted_, language_);
+            if(refreshingTargets_&&(selectingTarget_||phase==supervisor::Phase::Discovering))label=Localize(language_, L"送信先を再読み込みしています。", L"Refreshing nearby devices.");
+            else if(selectingTarget_&&!targetSubmitted_&&targets_.empty()) label=Localize(language_, L"送信先を探しています。", L"Looking for nearby devices.");
             if (label != currentStatus_) {
                 currentStatus_ = std::move(label);
                 view_.SetControlText(TransferField::Status, currentStatus_);
@@ -377,7 +385,7 @@ void SenderController::PollChild() {
                 if(const auto progress=ReadSmallTextFile(progressFile_)) {
                     const auto values=ParseKeyValues(*progress);
                     if(const auto parsed=ParseSendProgress(values))progress_=TransferProgress{parsed->processed,parsed->total};
-                    const auto details=SendProgressText(values);
+                    const auto details=SendProgressText(values, language_);
                     if(!details.empty()&&details!=currentDetails_) {
                         currentDetails_=details;
                         view_.SetControlText(TransferField::Details,currentDetails_);
@@ -403,18 +411,18 @@ void SenderController::FinishChild(DWORD exitCode) {
     childProcess_.reset();
     running_ = false;progress_.reset();
     selectingTarget_=targetSubmitted_=false;view_.EnableControl(TransferField::Target,FALSE);
-    view_.SetControlText(TransferField::PrimaryAction,L"送信先を探す");
+    view_.SetControlText(TransferField::PrimaryAction,Localize(language_, L"送信先を探す", L"Find devices"));
     view_.EnableControl(TransferField::ChooseFile, TRUE);
     view_.EnableControl(TransferField::Cancel, FALSE);
     bool canCloseAfterCompletion = false;
     const auto resultText = ReadSmallTextFile(resultFile_);
     if (!resultText) {
         (void)exitCode;
-        constexpr auto checkDelivery = L"送信が完了したかどうか、相手の端末で確認してください。";
-        currentStatus_ = ResultStatus(checkDelivery, Restoration::Unknown);
+        const auto checkDelivery = Localize(language_, L"送信が完了したか相手の端末で確認してください", L"Check the other device to see whether the files arrived");
+        currentStatus_ = ResultStatus(checkDelivery, Restoration::Unknown, language_);
         currentDetails_.clear();
-        result_={checkDelivery,L"",RestorationDetail(Restoration::Unknown)};
-        AppendLine(currentDetails_, RestorationDetail(Restoration::Unknown));
+        result_={checkDelivery,L"",RestorationDetail(Restoration::Unknown, language_)};
+        AppendLine(currentDetails_, RestorationDetail(Restoration::Unknown, language_));
     } else {
         const auto result = ParseKeyValues(*resultText);
         const bool sent = IsOne(result, supervisor::TransferSucceededKey);
@@ -425,14 +433,14 @@ void SenderController::FinishChild(DWORD exitCode) {
         const bool notFound = !sent && finalStatus != supervisor::Phase::Cancelled && reason == "not_found";
         showSearchHelpAfterResult_ = notFound || (!sent && finalStatus != supervisor::Phase::Cancelled && targets_.empty() && reason == "timeout" &&
             (stage == "discovery" || stage == "select"));
-        const auto title = sent ? L"送信完了" : finalStatus == supervisor::Phase::Cancelled ?
-            L"送信をキャンセルしました。" : notFound ? L"送信先が見つかりませんでした。" : L"送信できませんでした。";
-        currentStatus_ = ResultStatus(title, restoration);
+        const auto title = sent ? Localize(language_, L"送信しました", L"Files sent") : finalStatus == supervisor::Phase::Cancelled ?
+            Localize(language_, L"送信をキャンセルしました", L"Send cancelled") : notFound ? Localize(language_, L"送信先が見つかりませんでした", L"No receiving device found") : Localize(language_, L"送信できませんでした", L"Couldn't send the files");
+        currentStatus_ = ResultStatus(title, restoration, language_);
         currentDetails_.clear();
-        if (!sent && finalStatus != supervisor::Phase::Cancelled && !notFound) AppendLine(currentDetails_, SendFailureText(result));
-        result_={title,currentDetails_,RestorationDetail(restoration),
+        if (!sent && finalStatus != supervisor::Phase::Cancelled && !notFound) AppendLine(currentDetails_, SendFailureText(result, language_));
+        result_={title,currentDetails_,RestorationDetail(restoration, language_),
             !sent && finalStatus == supervisor::Phase::Failed && reason == UnsupportedDriverReason};
-        AppendLine(currentDetails_, RestorationDetail(restoration));
+        AppendLine(currentDetails_, RestorationDetail(restoration, language_));
         canCloseAfterCompletion = !RestorationNeedsAttention(restoration);
         sendCompleted_ = sent && finalStatus == supervisor::Phase::Completed && canCloseAfterCompletion;
     }
@@ -443,10 +451,9 @@ void SenderController::FinishChild(DWORD exitCode) {
 }
 
 void SenderController::WaitForReceiveStop() {
-    currentStatus_ = L"受信の待機を止めています。止まったら送信先を探します。";
     view_.EnableControl(TransferField::ChooseFile, false);
     view_.EnableControl(TransferField::PrimaryAction, false);
-    view_.SetControlText(TransferField::Status, currentStatus_);
+    view_.SetControlText(TransferField::Status, Localize(language_, L"受信の待機を止めています。止まったら送信先を探します。", L"Stopping incoming requests before looking for nearby devices."));
 }
 
 void SenderController::SetOtherModeBusy(bool busy) {
@@ -456,10 +463,12 @@ void SenderController::SetOtherModeBusy(bool busy) {
         view_.EnableControl(TransferField::PrimaryAction, !busy && selectedBytes_.has_value());
     }
     view_.SetControlText(TransferField::Status, busy && !running_ && !starting_ ?
-        L"受信処理中です。受信を停止すると送信できます。" : currentStatus_);
+        Localize(language_, L"受信中です。受信を停止すると送信できます。", L"A receive is in progress. Stop it before sending files.") : currentStatus_);
 }
 
 void SenderController::RequestHostClose() {
+    if ((starting_ || running_) && !cancelFile_.empty())
+        (void)PublishLocalFile(cancelFile_, session_markers::AppClosingContent, true);
     if (starting_) {
         cancelAfterStart_ = true;
         if (!cancelFile_.empty()) (void)WriteCancelMarker(cancelFile_);

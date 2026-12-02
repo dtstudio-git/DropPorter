@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Windows;
 namespace DropPorter.Wpf;
 public partial class App : Application
@@ -27,6 +28,9 @@ public partial class App : Application
             Shutdown();
             return;
         }
+
+        if (e.Args is ["--ui-language=en"])
+            UiText.PreviewCulture = CultureInfo.GetCultureInfo("en-US");
 
         // ThemeMode has already merged the Fluent theme; load ours after it so its styles can build on Fluent's.
         Resources.MergedDictionaries.Add(new ResourceDictionary { Source = new Uri("pack://application:,,,/DropPorter;component/Theme.xaml", UriKind.Absolute) });

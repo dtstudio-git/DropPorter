@@ -1,0 +1,91 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
+  <data name="SendTab" xml:space="preserve"><value>送信</value></data>
+  <data name="ReceiveTab" xml:space="preserve"><value>受信</value></data>
+  <data name="Settings" xml:space="preserve"><value>設定</value></data>
+  <data name="Files" xml:space="preserve"><value>ファイル</value></data>
+  <data name="SendFiles" xml:space="preserve"><value>送信するファイル</value></data>
+  <data name="CheckingSize" xml:space="preserve"><value>サイズを確認中…</value></data>
+  <data name="DropFilesHint" xml:space="preserve"><value>ファイルを選ぶか、ここへドラッグしてください。</value></data>
+  <data name="AddFiles" xml:space="preserve"><value>追加</value></data>
+  <data name="AddSendFiles" xml:space="preserve"><value>送信するファイルを追加</value></data>
+  <data name="ChooseFiles" xml:space="preserve"><value>ファイルを選ぶ</value></data>
+  <data name="ChooseSendFiles" xml:space="preserve"><value>送信するファイルを選ぶ</value></data>
+  <data name="ChangeFiles" xml:space="preserve"><value>選び直す</value></data>
+  <data name="SendTo" xml:space="preserve"><value>{0} に送る</value></data>
+  <data name="SendFileList" xml:space="preserve"><value>送信するファイル一覧</value></data>
+  <data name="RemoveFile" xml:space="preserve"><value>外す</value></data>
+  <data name="RemoveThisFile" xml:space="preserve"><value>このファイルを外す</value></data>
+  <data name="FileCountOne" xml:space="preserve"><value>{0}件</value></data>
+  <data name="FileCountMany" xml:space="preserve"><value>{0}件</value></data>
+  <data name="TotalSize" xml:space="preserve"><value>合計 {0}</value></data>
+  <data name="UnknownTotalSize" xml:space="preserve"><value>合計サイズ不明</value></data>
+  <data name="ReceiveNotificationTitle" xml:space="preserve"><value>AirDropの受信依頼</value></data>
+  <data name="ReceiveNotificationAccept" xml:space="preserve"><value>受け取る</value></data>
+  <data name="ReceiveNotificationReject" xml:space="preserve"><value>拒否</value></data>
+  <data name="ReceiveNotificationSummary" xml:space="preserve"><value>{0}のファイルが届いています（{1}）</value></data>
+  <data name="WifiRecoveryTitle" xml:space="preserve"><value>Wi-Fiの復旧</value></data>
+  <data name="RestoreWifi" xml:space="preserve"><value>Wi-Fiを元に戻す</value></data>
+  <data name="Later" xml:space="preserve"><value>後で</value></data>
+  <data name="RestoreWifiLater" xml:space="preserve"><value>Wi-Fiの復旧を後で行う</value></data>
+  <data name="Retry" xml:space="preserve"><value>もう一度試す</value></data>
+  <data name="Refresh" xml:space="preserve"><value>再読み込み</value></data>
+  <data name="RefreshDestinations" xml:space="preserve"><value>送信先を再読み込み</value></data>
+  <data name="Destination" xml:space="preserve"><value>送信先</value></data>
+  <data name="SendDetails" xml:space="preserve"><value>送信の詳細</value></data>
+  <data name="SaveLocation" xml:space="preserve"><value>保存先</value></data>
+  <data name="Folder" xml:space="preserve"><value>フォルダー</value></data>
+  <data name="Change" xml:space="preserve"><value>変更</value></data>
+  <data name="Open" xml:space="preserve"><value>開く</value></data>
+  <data name="ChangeSaveLocation" xml:space="preserve"><value>保存先を変更</value></data>
+  <data name="OpenSaveLocation" xml:space="preserve"><value>保存先を開く</value></data>
+  <data name="Sender" xml:space="preserve"><value>送信者</value></data>
+  <data name="ReceiveConfirmation" xml:space="preserve"><value>受信の確認</value></data>
+  <data name="Preview" xml:space="preserve"><value>プレビュー</value></data>
+  <data name="OfferPreview" xml:space="preserve"><value>受信依頼のプレビュー</value></data>
+  <data name="ReceiveDetails" xml:space="preserve"><value>受信の詳細</value></data>
+  <data name="SavedFiles" xml:space="preserve"><value>保存したファイル</value></data>
+  <data name="ShowInFolder" xml:space="preserve"><value>フォルダーで表示</value></data>
+  <data name="OpenFile" xml:space="preserve"><value>ファイルを開く</value></data>
+  <data name="KeepWifiForTransfers" xml:space="preserve"><value>アプリを閉じるまでAirDrop用の状態を維持する</value></data>
+  <data name="KeepWifiDescription" xml:space="preserve"><value>オンにすると送受信後の待ち時間が短くなります。&#10;アプリを開いている間、このWi-Fi子機では普段のWi-Fiに接続できません。アプリを閉じるか設定をオフにすると元の接続に戻ります。</value></data>
+  <data name="SaveSettingsError" xml:space="preserve"><value>設定を保存できませんでした。もう一度お試しください。</value></data>
+  <data name="Close" xml:space="preserve"><value>閉じる</value></data>
+  <data name="TransferredAndTotal" xml:space="preserve"><value>転送済み容量と全体容量</value></data>
+  <data name="ProgressPercent" xml:space="preserve"><value>進捗率</value></data>
+  <data name="TransferProgress" xml:space="preserve"><value>転送の進捗</value></data>
+  <data name="TransferSpeed" xml:space="preserve"><value>転送速度</value></data>
+  <data name="RemainingTime" xml:space="preserve"><value>残り時間</value></data>
+  <data name="DriverRollback" xml:space="preserve"><value>ドライバーを戻す手順</value></data>
+  <data name="DriverRollbackStep1" xml:space="preserve"><value>1. デバイス マネージャーで「ネットワーク アダプター」を開き、使っているWi-Fi子機のプロパティを開きます。</value></data>
+  <data name="DriverRollbackStep2" xml:space="preserve"><value>2. 「ドライバー」タブで「ドライバーを元に戻す」を選びます。管理者権限が必要です。再起動を求められたらWindowsを再起動してください。</value></data>
+  <data name="DriverRollbackDownload" xml:space="preserve"><value>戻せない場合は、TP-Linkの公式ページから子機のハードウェアバージョンに合う次のバージョンをダウンロードしてインストールしてください。</value></data>
+  <data name="FindDeviceHelp" xml:space="preserve"><value>送信先が見つからない場合</value></data>
+  <data name="FindDeviceChecklist" xml:space="preserve"><value>相手の端末で次を確認してください。</value></data>
+  <data name="UnlockDevice" xml:space="preserve"><value>画面のロックを解除する</value></data>
+  <data name="EnableWifiBluetooth" xml:space="preserve"><value>Wi-FiとBluetoothをオンにする</value></data>
+  <data name="AirDropVisibility" xml:space="preserve"><value>AirDropを「すべての人（10分間のみ）」にする</value></data>
+  <data name="DisableHotspot" xml:space="preserve"><value>インターネット共有をオフにする</value></data>
+  <data name="DriverLinkError" xml:space="preserve"><value>ダウンロードページを開けませんでした。ブラウザーで「TP-Link」、お使いのWi-Fi子機の製品名、「ドライバー」を検索してください。</value></data>
+  <data name="TransferSetupError" xml:space="preserve"><value>送受信の準備を開始できませんでした。</value></data>
+  <data name="StartupError" xml:space="preserve"><value>Drop Porterを起動できませんでした。Drop Porterのファイルをすべて展開し直してから開き直してください。</value></data>
+  <data name="RestoringWifi" xml:space="preserve"><value>Wi-Fiを元に戻しています</value></data>
+  <data name="ClosingTitle" xml:space="preserve"><value>終了しています</value></data>
+  <data name="StoppingTransfer" xml:space="preserve"><value>送受信を停止しています</value></data>
+  <data name="WifiRecoveryNotice" xml:space="preserve"><value>前回の送受信後、Wi-Fiが元の接続に戻っていない可能性があります。</value></data>
+  <data name="ConfirmStopAndClose" xml:space="preserve"><value>進行中の送受信を中止してアプリを閉じますか？&#10;Wi-Fiを元に戻してから終了します。</value></data>
+  <data name="WifiRecoveryStartError" xml:space="preserve"><value>Wi-Fiの復旧を開始できませんでした。Drop Porterのファイルをすべて展開し直してください。</value></data>
+  <data name="WifiRecoveryInProgress" xml:space="preserve"><value>Wi-Fiを元に戻しています。</value></data>
+  <data name="WifiRecoveryCancelled" xml:space="preserve"><value>復旧を開始しませんでした。</value></data>
+  <data name="SendWifiWarning" xml:space="preserve"><value>送信先を探している間と送信中はWi-Fiが切れます。</value></data>
+  <data name="ApproximateTime" xml:space="preserve"><value>約{0}</value></data>
+  <data name="TimeRemainingLabel" xml:space="preserve"><value>残り{0}</value></data>
+  <data name="BytesPerSecond" xml:space="preserve"><value>{0}/秒</value></data>
+  <data name="DurationSeconds" xml:space="preserve"><value>{0}秒</value></data>
+  <data name="DurationMinutesAndSeconds" xml:space="preserve"><value>{0}分{1:00}秒</value></data>
+  <data name="DriverVersionSeparator" xml:space="preserve"><value>：</value></data>
+</root>

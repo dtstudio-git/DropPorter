@@ -5,9 +5,10 @@
 // app run instead of once per transfer. The runtime still validates every request.
 #include <windows.h>
 #include <string>
+#include "DropPorterSupervisorState.h"
 
 namespace dropporter::broker {
-constexpr DWORD kRequestMagic = 0x31424444;  // "DDB1"
+constexpr DWORD kRequestMagic = 0x33424444;  // "DDB3"
 constexpr DWORD kReplyMagic = 0x32424444;    // "DDB2"
 constexpr DWORD kMaxParameterChars = 32767;
 constexpr DWORD kConnectTimeoutMs = 30000;
@@ -17,6 +18,8 @@ constexpr DWORD kReplyTimeoutMs = 30000;
 struct RequestHeader {
     DWORD magic;
     DWORD parameterChars;
+    WORD recoveryTag;
+    WORD reserved;
 };
 // Reply message. process is a handle value valid in the owner process
 // (SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION), or 0 with error set.
@@ -25,6 +28,16 @@ struct Reply {
     DWORD error;
     ULONGLONG process;
 };
+
+// When the owner lost the reply, the broker exits with the tagged result of
+// the recovery it waited for. An ordinary exit or older tag is not proof.
+constexpr DWORD kRecoveryExitTag = 0x52000000;
+inline DWORD RecoveryExitCode(WORD tag, DWORD code) {
+    return kRecoveryExitTag | (static_cast<DWORD>(tag) << 8) | supervisor::NormalizeRecoveryExit(code);
+}
+inline bool IsRecoveryExitCode(WORD tag, DWORD code) {
+    return tag != 0 && (code & 0xffffff00) == RecoveryExitCode(tag, 0);
+}
 
 inline std::wstring PipeName(const std::wstring& token) { return L"\\\\.\\pipe\\DropPorter-broker-" + token; }
 

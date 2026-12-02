@@ -15,15 +15,15 @@ Drop Porter supports two USB Wi-Fi adapters: the Archer TX10UB Nano and the Arch
 
 ## Download for Windows
 
-[Download Drop Porter 0.2.0 for Windows x64 (ZIP)](https://github.com/dtstudio-git/DropPorter/releases/download/v0.2.0/DropPorter-0.2.0-Windows-x64.zip)
+[Download Drop Porter 0.3.0 for Windows x64 (ZIP)](https://github.com/dtstudio-git/DropPorter/releases/download/v0.3.0/DropPorter-0.3.0-Windows-x64.zip)
 
-Extract the ZIP, plug the Wi-Fi adapter into your PC, and run `DropPorter.exe`. [Setup and driver instructions (Japanese)](docs/DropPorter_Readme.txt)
+Extract the ZIP, plug the Wi-Fi adapter into your PC, and run `DropPorter.exe`. See [Setup and driver instructions (Japanese)](docs/DropPorter_Readme.txt) for details.
 
 ## Wi-Fi during transfers
 
-When you start sending or receiving files, Windows asks for administrator permission. The adapter temporarily disconnects from Wi-Fi during the transfer. Drop Porter restores its previous connection state when the transfer finishes.
+When you start sending or receiving files, Windows asks for administrator permission. The adapter temporarily disconnects from Wi-Fi during the transfer and returns to its previous connection state when the transfer finishes.
 
-For back-to-back transfers, open Settings and enable **送受信のたびにWi-Fiを元に戻さない** (“Skip Wi-Fi restoration after each transfer”) to reduce the wait between transfers. Drop Porter restores the adapter to its previous state when you close the app or turn the setting off.
+For back-to-back transfers, open Settings and turn on **Keep the Wi-Fi adapter ready for AirDrop** to reduce the wait between transfers. Drop Porter restores the adapter to its previous connection when you close the app or turn off this setting.
 
 ## Build from source
 
@@ -37,9 +37,9 @@ MSBuild.exe tools/DropPorterWpf.proj
 
 Drop Porter is distributed under the [MIT License](LICENSE). Bundled libraries have their own licenses.
 
-- lwIP 2.2.1 — [BSD 3-Clause License](third_party/lwip/COPYING)
-- zlib 1.4 — [zlib License](third_party/zlib/LICENSE)
+- lwIP 2.2.1 ([BSD 3-Clause License](third_party/lwip/COPYING))
+- zlib 1.4 ([zlib License](third_party/zlib/LICENSE))
 
-The WPF project uses NuGet to restore the Windows App SDK and CoreJ2K. [WPF project file](ui/DropPorter.Wpf/DropPorter.Wpf.csproj)
+The [WPF project file](ui/DropPorter.Wpf/DropPorter.Wpf.csproj) uses NuGet to restore the Windows App SDK and CoreJ2K.
 
-The [OWL](https://github.com/seemoo-lab/owl) and [OpenDrop](https://github.com/seemoo-lab/opendrop) projects served as references for AirDrop interoperability.
+AirDrop interoperability was developed with reference to [OWL](https://github.com/seemoo-lab/owl) and [OpenDrop](https://github.com/seemoo-lab/opendrop).

@@ -12,7 +12,7 @@ public:
     enum class State {active,complete,peer_failed,fatal};
 private:
     tcp::Stream& stream_;
-    tls::Client tls_;
+    tls::Client tls_{false};
     Response response_;
     awdlwin::wire::Bytes request_,pending_;
     std::size_t requestOffset_=0,pendingOffset_=0;
@@ -31,16 +31,17 @@ private:
     }
 public:
     NameLookup(tcp::Stream& stream,std::uint64_t deadline):stream_(stream),deadline_(deadline) {}
-    NameLookup(tcp::Stream& stream,std::uint64_t deadline,tls::Identity& identity,std::uint64_t started,
-               bool offerCertificate=true)
-        :stream_(stream),tls_(identity,offerCertificate),deadline_(deadline),lastProgress_(started) {}
+    NameLookup(tcp::Stream& stream,std::uint64_t deadline,std::uint64_t started)
+        :stream_(stream),deadline_(deadline),lastProgress_(started) {}
+    NameLookup(tcp::Stream& stream,std::uint64_t deadline,tls::Identity& identity,std::uint64_t started)
+        :stream_(stream),tls_(identity),deadline_(deadline),lastProgress_(started) {}
     ~NameLookup(){close();}
     const std::string& name()const{return name_;}
     const char* reason()const{return reason_;}
     bool retryable()const{return retryable_;}
     bool tcp_established()const{return tcpEstablished_;}
     bool tcp_open_timed_out()const{return !tcpEstablished_&&!stream_.connected()&&std::string_view(reason_)=="timeout";}
-    bool certificate_rejected()const{return !requested_&&tls_.certificate_rejected();}
+    bool retry_with_client_certificate()const{return !requested_&&tls_.retry_with_client_certificate();}
     unsigned http_status()const{return response_.status();}
     std::uint32_t tls_error()const{return tls_.error();}
     const char* phase()const {

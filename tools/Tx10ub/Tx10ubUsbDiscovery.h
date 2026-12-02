@@ -688,7 +688,7 @@ public:
     bool target_peer_present(const awdlwin::wire::MacAddress& target)const {
         return !failed_&&!closed_&&session_->target_peer_present(target,awdlwin::discovery::monotonic_now());
     }
-    bool set_fixed_channel(unsigned channel) {
+    bool set_fixed_channel(unsigned channel,std::optional<std::uint8_t> discoveryWidth44=std::nullopt) {
         const auto now=awdlwin::discovery::monotonic_now();
         const bool noDataQuery=!data_query_identity_&&!data_query_submitted_at_&&
             !data_query_out_observed_&&!driver_submission_accepted_&&!data_timing_.has_pending_query();
@@ -698,7 +698,7 @@ public:
            tcp_check_||tcp_submitted_at_||tcp_stream_||
            std::any_of(name_streams_.begin(),name_streams_.end(),[](const auto* stream){return stream!=nullptr;})||
            receive_application_||tx_timing_.pending_count()!=0||
-           (!noDataQuery&&!completedDataQuery)||!session_->set_fixed_channel(channel,now))return false;
+           (!noDataQuery&&!completedDataQuery)||!session_->set_fixed_channel(channel,now,discoveryWidth44))return false;
         tx_timing_=TxTiming{};
         data_timing_=DataTiming{};
         data_submit_bounds_.reset();

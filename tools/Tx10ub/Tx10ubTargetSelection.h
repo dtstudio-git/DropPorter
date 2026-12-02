@@ -18,8 +18,7 @@ class TargetSelection {
         awdlwin::mdns::Endpoint endpoint;
         std::string receiverName;
         bool nameLookupActive=false,nameLookupFinished=false,current=false;
-        bool offerClientCertificate=true;
-        bool immediateCertificateRetry=false;
+        bool retryWithClientCertificate=false;
         unsigned nameAttempts=0;
         std::uint64_t nameStarted=0,nameRetryAt=0;
     };
@@ -28,11 +27,7 @@ public:
     void restart_lookups() {
         // Retain endpoint IDs across a manual browse. A completed or interrupted
         // name lookup gets another chance after the endpoint answers again.
-        for(auto& e:entries_){
-            const auto offerCertificate=e.offerClientCertificate;
-            e=Entry{e.id,e.endpoint};
-            e.offerClientCertificate=offerCertificate;
-        }
+        for(auto& e:entries_)e=Entry{e.id,e.endpoint};
     }
     void update(const awdlwin::mdns::Snapshot& snapshot) {
         for(auto& entry:entries_)entry.current=false;
@@ -57,11 +52,11 @@ public:
         std::uint64_t now=0,std::span<const unsigned> firstRound={}) {
         const Entry* next=nullptr;
         for(auto& e:entries_) {
-            if(!e.immediateCertificateRetry&&!firstRound.empty()&&(e.nameAttempts||
+            if(!e.retryWithClientCertificate&&!firstRound.empty()&&(e.nameAttempts||
                 std::find(firstRound.begin(),firstRound.end(),e.id)==firstRound.end()))continue;
             if(e.nameAttempts&&!e.nameLookupActive&&now>=e.nameStarted+20'000'000)e.nameLookupFinished=true;
             if(e.current&&!e.nameLookupActive&&!e.nameLookupFinished&&now>=e.nameRetryAt&&e.nameAttempts<4) {
-                if(e.immediateCertificateRetry)return std::pair{e.id,e.endpoint};
+                if(e.retryWithClientCertificate)return std::pair{e.id,e.endpoint};
                 if(!next)next=&e;
             }
         }
@@ -70,7 +65,6 @@ public:
     unsigned mark_name_lookup_attempted(unsigned id,std::uint64_t now=0) {
         for(auto& e:entries_)if(e.id==id&&e.current){
             if(!e.nameAttempts)e.nameStarted=now;
-            e.immediateCertificateRetry=false;
             e.nameLookupActive=true;return ++e.nameAttempts;
         }
         return 0;
@@ -79,18 +73,16 @@ public:
         for(const auto& e:entries_)if(e.id==id)return e.nameStarted+20'000'000;
         return 0;
     }
-    bool offer_client_certificate(unsigned id)const {
-        for(const auto& e:entries_)if(e.id==id)return e.offerClientCertificate;
-        return true;
+    bool name_lookup_uses_certificate(unsigned id)const {
+        for(const auto& e:entries_)if(e.id==id)return e.retryWithClientCertificate;
+        return false;
     }
-    bool retry_name_lookup(unsigned id,std::uint64_t now,bool certificateRejected=false,bool retryOnCurrentChannel=false) {
+    bool retry_name_lookup(unsigned id,std::uint64_t now,bool withClientCertificate=false) {
         for(auto& e:entries_)if(e.id==id){
             e.nameLookupActive=false;
-            const bool immediate=certificateRejected&&retryOnCurrentChannel&&e.offerClientCertificate;
-            const auto retryAt=now+(immediate?0:500'000);
-            if(e.nameAttempts<4&&retryAt<e.nameStarted+20'000'000){
-                if(certificateRejected)e.offerClientCertificate=false;
-                e.immediateCertificateRetry=immediate;
+            const auto retryAt=now+(withClientCertificate?0:500'000);
+            if(!e.retryWithClientCertificate&&e.nameAttempts<4&&retryAt<e.nameStarted+20'000'000){
+                e.retryWithClientCertificate=withClientCertificate;
                 e.nameRetryAt=retryAt;return true;
             }
             e.nameLookupFinished=true;return false;
@@ -107,7 +99,7 @@ public:
     std::string rows()const {
         constexpr char hex[]="0123456789abcdef";
         constexpr char pending[]="\xe5\x90\x8d\xe5\x89\x8d\xe5\x8f\x96\xe5\xbe\x97\xe4\xb8\xad";
-        constexpr char unknown[]="\xe5\x90\x8d\xe5\x89\x8d\xe4\xb8\x8d\xe6\x98\x8e\xe3\x81\xae\xe3\x83\x87\xe3\x83\x90\xe3\x82\xa4\xe3\x82\xb9";
+        constexpr char unknown[]="\xe5\x90\x8d\xe5\x89\x8d\xe4\xb8\x8d\xe6\x98\x8e\xe3\x81\xae\xe7\xab\xaf\xe6\x9c\xab";
         std::ostringstream out;
         for(const auto& e:entries_)if(e.current) {
             out<<e.id << dropporter::target_files::RowSeparator;

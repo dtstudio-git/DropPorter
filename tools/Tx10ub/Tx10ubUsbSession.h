@@ -18,6 +18,7 @@ class Session {
     awdlwin::discovery::DiscoverySession session_;
     bool failed_=false;
     std::uint64_t lifetime_us_;
+    std::optional<std::uint8_t> discoveryWidth44_;
     bool has_applied_sync_=false;
     awdlwin::mdns::Cache services_;
     struct ReceivedData {
@@ -135,7 +136,7 @@ private:
     std::optional<std::array<std::uint8_t,16>> target_paired_channels(
         const awdlwin::wire::MacAddress& target,
         awdlwin::discovery::MonotonicTime now,std::uint64_t maximum_age_us,bool* wide44=nullptr,
-        bool multicastOnly=false)const {
+        bool multicastOnly=false,bool requireKnownWidth44=false)const {
         const auto ticks=now.time_since_epoch().count();
         const auto* peer=session_.peers().find(target);
         if(failed_||ticks<0||!peer||!peer->metadata_ready()||!peer->last_action_body||
@@ -181,6 +182,7 @@ private:
                 (embedded->width!=advertised->width||embedded->center!=advertised->center)))
                 return std::nullopt;
             if(multicastOnly&&!awdlwin::discovery::owl_multicast_slot(static_cast<unsigned>(slot)))continue;
+            if(requireKnownWidth44&&embedded->primary==44&&!embedded->width&&!advertised->width)continue;
             if(embedded->primary==44&&
                !((embedded->width==40&&embedded->center==46)||(advertised->width==40&&advertised->center==46)))
                 all44Wide=false;
@@ -266,7 +268,10 @@ private:
                (sync_channel->width!=standalone_channel->width||
                 sync_channel->center!=standalone_channel->center))return std::nullopt;
             // The two encodings can describe the same primary channel.
-            return sync_channel->width?sync_channel:standalone_channel;
+            const auto radio=sync_channel->width?sync_channel:standalone_channel;
+            if(requested_channel==44&&discoveryWidth44_&&radio->width!=discoveryWidth44_)
+                return std::nullopt;
+            return radio;
         };
         const auto slot=position.sequence_slot;
         const auto radio=channelAt(slot);
@@ -307,7 +312,7 @@ public:
     std::optional<bool> name_channel_44(const awdlwin::wire::MacAddress& target,
                                         awdlwin::discovery::MonotonicTime now)const {
         bool wide=false;
-        const auto channels=target_paired_channels(target,now,1'000'000,&wide);
+        const auto channels=target_paired_channels(target,now,1'000'000,&wide,false,true);
         if(!channels||std::find(channels->begin(),channels->end(),44)==channels->end())return std::nullopt;
         return wide;
     }
@@ -317,7 +322,7 @@ public:
         if(state.election.height==0)return std::nullopt;
         const auto& peer=state.election.sync_address;
         bool wide=false;
-        const auto channels=target_paired_channels(peer,now,1'000'000,&wide,true);
+        const auto channels=target_paired_channels(peer,now,1'000'000,&wide,true,true);
         if(!channels||std::find(channels->begin(),channels->end(),44)==channels->end())return std::nullopt;
         return std::pair{peer,wide};
     }
@@ -330,11 +335,13 @@ public:
             return false;
         return target_paired_channels(target,now,lifetime_us_).has_value();
     }
-    bool set_fixed_channel(unsigned channel,awdlwin::discovery::MonotonicTime now) {
-        if(failed_)return false;
-        if(channel==6)return session_.set_fixed_channel({6,0x51},now);
-        if(channel==44)return session_.set_fixed_channel({44,0x80},now);
-        return false;
+    bool set_fixed_channel(unsigned channel,awdlwin::discovery::MonotonicTime now,
+                           std::optional<std::uint8_t> discoveryWidth44=std::nullopt) {
+        if(failed_||(channel!=6&&channel!=44))return false;
+        if(!session_.set_fixed_channel(channel==6?awdlwin::discovery::OpClassChannel{6,0x51}:
+            awdlwin::discovery::OpClassChannel{44,0x80},now))return false;
+        discoveryWidth44_=channel==44?discoveryWidth44:std::nullopt;
+        return true;
     }
     bool target_peer_current(const awdlwin::wire::MacAddress& target,
                              awdlwin::discovery::MonotonicTime now)const {

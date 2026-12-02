@@ -23,4 +23,14 @@ public sealed class TransferTabControl : TabControl
         get => (UIElement?)GetValue(HeaderContentProperty);
         set => SetValue(HeaderContentProperty, value);
     }
+
+    // Disables tab navigation and page controls while keeping the recovery/closing banner active.
+    public static readonly DependencyProperty IsChromeEnabledProperty =
+        DependencyProperty.Register(nameof(IsChromeEnabled), typeof(bool), typeof(TransferTabControl), new PropertyMetadata(true));
+
+    public bool IsChromeEnabled
+    {
+        get => (bool)GetValue(IsChromeEnabledProperty);
+        set => SetValue(IsChromeEnabledProperty, value);
+    }
 }

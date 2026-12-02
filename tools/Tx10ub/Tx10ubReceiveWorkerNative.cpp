@@ -100,11 +100,11 @@ bool whitespace(wchar_t c){
  return c==L' '||(c>=L'\t'&&c<=L'\r')||c==0x0085||c==0x00a0||c==0x1680||
         (c>=0x2000&&c<=0x200a)||c==0x2028||c==0x2029||c==0x202f||c==0x205f||c==0x3000;
 }
-std::string safe_display(std::string_view text,std::size_t limit=256){
- std::wstring in;try{in=utf8_wide(text);}catch(...){in=L"nearby device";}
+std::string safe_display(std::string_view text,std::size_t limit=256,std::string_view fallback="nearby device"){
+ std::wstring in;try{in=utf8_wide(text);}catch(...){return std::string(fallback);}
  std::wstring out;bool space=false;
  for(wchar_t c:in){if(control_char(c)||format_char(c)||whitespace(c)){space=!out.empty();continue;}if(space&&!out.empty())out.push_back(L' ');space=false;if(out.size()<limit)out.push_back(c);}
- while(!out.empty()&&out.back()==L' ')out.pop_back();if(out.empty())out=L"nearby device";return wide_utf8(out);
+ while(!out.empty()&&out.back()==L' ')out.pop_back();return out.empty()?std::string(fallback):wide_utf8(out);
 }
 std::string safe_filename(std::string_view text){
  const auto in=normalize_nfc(utf8_wide(text));std::wstring name;
@@ -1050,13 +1050,12 @@ class ReceiveWorker {
     }
     Approval a;
     a.token = new_token();
-    a.sender = "nearby device";
     auto si = root.find("SenderComputerName");
     if (si != root.end())
       try {
-        a.sender = safe_display(plist_text(&si->second, "SenderComputerName"), 128);
+        a.sender = safe_display(plist_text(&si->second, "SenderComputerName"), 128, "");
       } catch (...) {
-        a.sender = "nearby device";
+        a.sender.clear();
       }
     a.transferId = std::move(transfer);
     a.files = std::move(requested);

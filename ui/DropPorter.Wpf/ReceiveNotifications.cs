@@ -42,14 +42,14 @@ internal sealed class ReceiveNotifications(Dispatcher dispatcher, Action<string,
         try
         {
             var toast = new AppNotificationBuilder()
-                .AddText("AirDrop の受信依頼")
+                .AddText(UiText.ReceiveNotificationTitle)
                 .AddText(sender)
                 .AddText(summary)
                 .SetDuration(AppNotificationDuration.Long)
                 .AddArgument("action", "open")
                 .AddArgument("offer", offer)
-                .AddButton(new AppNotificationButton("受信").AddArgument("action", "accept").AddArgument("offer", offer))
-                .AddButton(new AppNotificationButton("拒否").AddArgument("action", "reject").AddArgument("offer", offer))
+                .AddButton(new AppNotificationButton(UiText.ReceiveNotificationAccept).AddArgument("action", "accept").AddArgument("offer", offer))
+                .AddButton(new AppNotificationButton(UiText.ReceiveNotificationReject).AddArgument("action", "reject").AddArgument("offer", offer))
                 .BuildNotification();
             toast.Expiration = deadline;
             toast.ExpiresOnReboot = true;

@@ -2805,7 +2805,6 @@ int SelectAirDropTarget(tx10ub::usb::DiscoveryReceiver& receiver,const std::func
                        const std::function<int(tx10ub::airdrop::TargetSelection&,DWORD&)>& updateNames,
                        const std::function<int()>& refreshBrowse=nullptr,
                        const std::function<std::optional<unsigned>(unsigned)>& readCommittedTarget=nullptr,
-                       bool* offerClientCertificate=nullptr,
                        const std::function<void(unsigned)>& targetsPublished=nullptr) {
     tx10ub::airdrop::TargetSelection candidates;
     const auto selectedTarget = [&](unsigned round) {
@@ -2815,7 +2814,6 @@ int SelectAirDropTarget(tx10ub::usb::DiscoveryReceiver& receiver,const std::func
         const auto current=candidates.select(id);
         if(!current)return false;
         selected=*current;
-        if(offerClientCertificate)*offerClientCertificate=candidates.offer_client_certificate(id);
         std::wcout<<events::TargetSelected<<L'\n'<<std::flush;
         return true;
     };
@@ -2887,7 +2885,7 @@ int SelectAirDropTarget(tx10ub::usb::DiscoveryReceiver& receiver,const std::func
 
 class UploadDataRate {
     using Rate=tx10ub::direct_ihv::DataRate;
-    static constexpr std::array ladder{Rate::Mbps54,Rate::Mbps36,Rate::Mbps24,Rate::Mbps12};
+    static constexpr std::array ladder{Rate::Mbps36,Rate::Mbps24,Rate::Mbps12};
     static constexpr int retryThreshold=4;
     std::optional<std::uint32_t> sequenceEnd_;
     std::uint16_t recentRetries_=0;
@@ -2895,12 +2893,13 @@ class UploadDataRate {
 public:
     bool fallback_active() const { return level_+1==ladder.size(); }
     Rate fresh_rate() const { return ladder[level_]; }
-    Rate next(std::uint32_t sequence,std::size_t payloadBytes) {
+    Rate next(std::uint32_t sequence,std::size_t payloadBytes,bool* retransmitted=nullptr) {
         if(!payloadBytes)return Rate::Mbps12;
-        if(fallback_active())return Rate::Mbps12;
         const bool repeated=sequenceEnd_&&static_cast<std::int32_t>(sequence-*sequenceEnd_)<0;
         const auto end=sequence+static_cast<std::uint32_t>(payloadBytes);
         if(!sequenceEnd_||static_cast<std::int32_t>(end-*sequenceEnd_)>0)sequenceEnd_=end;
+        if(retransmitted)*retransmitted=repeated;
+        if(fallback_active())return Rate::Mbps12;
         // Ignore isolated losses. If at least four of the last sixteen
         // payloads needed retransmission, lower fresh data one step for the
         // rest of this upload and start a new loss window at that rate.
@@ -2937,7 +2936,7 @@ int RunAirDropAttempt(NET_LUID luid,NET_IFINDEX index,const UCHAR (&self)[6],HAN
                       tx10ub::usb::DiscoveryReceiver& receiver,const std::function<int()>& maintainAction,
                       ULONG channel,UnassociatedControl* control,USHORT& awdlSequence,
                       const tx10ub::airdrop::SendBatch* file,std::u16string_view senderName,bool verboseLog,
-                      const awdlwin::mdns::Endpoint& selected,std::uint64_t attemptDeadline,
+                      const awdlwin::mdns::Endpoint& selected,tx10ub::airdrop::DiscoveryAttemptDeadline attemptDeadline,
                       tx10ub::airdrop::TransferStatus& status,tx10ub::airdrop::AttemptFailure& failure,
                       bool offerCertificate) try {
     status.stage(events::WideConnect.data());
@@ -2985,6 +2984,8 @@ int RunAirDropAttempt(NET_LUID luid,NET_IFINDEX index,const UCHAR (&self)[6],HAN
     auto lastProgress=awdlwin::discovery::monotonic_now();
     std::optional<awdlwin::discovery::MonotonicTime> uploadStarted;
     tx10ub::airdrop::UploadAckProgress uploadProgress;
+    std::uint64_t uploadAckBaseline=0;
+    unsigned earlyRetransmissionsLogged=0;
     DWORD pollWaitMs=0;
     tx10ub::airdrop::UploadTiming uploadTiming;
     bool polledAfterSend=false;
@@ -3001,15 +3002,19 @@ int RunAirDropAttempt(NET_LUID luid,NET_IFINDEX index,const UCHAR (&self)[6],HAN
         const auto now=awdlwin::discovery::monotonic_now();
         const auto nowCount=now.time_since_epoch().count();
         if(exchange.stage()==tx10ub::airdrop::Exchange::Stage::discover&&!exchange.done()&&!exchange.needs_connection()&&
-           static_cast<std::uint64_t>(nowCount)>=attemptDeadline)
+           static_cast<std::uint64_t>(nowCount)>=attemptDeadline.expiresAt)
             return fail(L"timeout",15,0,true);
         if(awdlwin::discovery::monotonic_now()-lastProgress>=idleTimeout) {
             std::wcerr<<L"airdrop_transport_idle_timeout=1\n";return fail(L"timeout",15);
         }
         if(!receiver.tcp_stream_peer_current())return fail(L"peer_expired",4);
         auto& stream=*receiver.tcp_stream();
-        if(uploadStarted&&!closing)status.progress(uploadProgress.acknowledged(stream.acknowledged_bytes()),file->size,
-            static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(now-*uploadStarted).count()));
+        if(uploadStarted&&!closing) {
+            const auto acked=stream.acknowledged_bytes();
+            status.progress(uploadProgress.acknowledged(acked),file->size,
+                static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(now-*uploadStarted).count()),
+                acked-uploadAckBaseline);
+        }
         if(stream.connected()&&!announcedTcp){
             announcedTcp=true;status.stage(events::WideTls.data());
             lastProgress=awdlwin::discovery::monotonic_now();
@@ -3024,8 +3029,11 @@ int RunAirDropAttempt(NET_LUID luid,NET_IFINDEX index,const UCHAR (&self)[6],HAN
         }
         if(tls.ready()&&!requested) {
             status.stage(exchange.label());
+            if(file&&exchange.stage()==tx10ub::airdrop::Exchange::Stage::discover)
+                attemptDeadline.begin_response_wait(static_cast<std::uint64_t>(nowCount));
             if(file&&exchange.stage()==tx10ub::airdrop::Exchange::Stage::upload) {
                 uploadStarted=now;
+                uploadAckBaseline=stream.acknowledged_bytes();
                 receiver.begin_upload_ack_delivery();
             }
             if(!announcedTls){announcedTls=true;std::wcout<<L"tls_handshake_complete=1 tls_version=1.2\n";}
@@ -3117,7 +3125,15 @@ int RunAirDropAttempt(NET_LUID luid,NET_IFINDEX index,const UCHAR (&self)[6],HAN
             if(uploadStarted&&!closing&&gDirectIhvSession.load(std::memory_order_acquire)) {
                 if(const auto packet=tx10ub::tcp::parse(*ip);packet&&packet->payload_size) {
                     const auto previous=uploadRate.fresh_rate();
-                    rate=uploadRate.next(packet->sequence,packet->payload_size);
+                    bool retransmitted=false;
+                    rate=uploadRate.next(packet->sequence,packet->payload_size,&retransmitted);
+                    if(retransmitted&&earlyRetransmissionsLogged<32&&now-*uploadStarted<=std::chrono::seconds{10}) {
+                        ++earlyRetransmissionsLogged;
+                        std::wcout<<L"airdrop_upload_retransmit elapsed_ms="
+                            <<std::chrono::duration_cast<std::chrono::milliseconds>(now-*uploadStarted).count()
+                            <<L" tcp_acked_bytes="<<stream.acknowledged_bytes()-uploadAckBaseline
+                            <<L" payload_bytes="<<packet->payload_size<<L'\n';
+                    }
                     if(uploadRate.fresh_rate()!=previous)
                         std::wcout<<L"airdrop_upload_rate_fallback_mbps="<<tx10ub::direct_ihv::Mbps(uploadRate.fresh_rate())
                             <<L" reason=clustered_tcp_retransmissions\n"<<std::flush;
@@ -3215,7 +3231,8 @@ class AirDropNameLookups {
     std::optional<Time> alternateSince_;
     bool alternateWide_=false,alternateUsed_=false;
     awdlwin::wire::MacAddress self_{};
-    tx10ub::tls::Identity identity_;
+    std::optional<tx10ub::tls::Identity> identity_;
+    bool identityUnavailable_=false;
     std::array<std::unique_ptr<Job>,4> jobs_;
     unsigned nextSend_=0;
     unsigned portOffset_=0;
@@ -3225,6 +3242,16 @@ class AirDropNameLookups {
     }
     bool has_jobs() const {
         return std::any_of(jobs_.begin(),jobs_.end(),[](const auto& job){return !!job;});
+    }
+    bool ensure_identity() {
+        if(identity_)return true;
+        if(identityUnavailable_)return false;
+        try {identity_.emplace();return true;}
+        catch(const std::exception& error) {
+            identityUnavailable_=true;
+            std::cerr<<"airdrop_target_name_identity_unavailable="<<error.what()<<'\n';
+            return false;
+        }
     }
     void queue_alternate(Candidates& candidates,unsigned id) {
         if(firstRound_.empty())firstRound_=candidates.current_target_ids();
@@ -3255,6 +3282,8 @@ class AirDropNameLookups {
     std::optional<std::pair<unsigned,awdlwin::mdns::Endpoint>> next_alternate(
         Candidates& candidates,Time now) {
         const auto ticks=static_cast<std::uint64_t>(now.time_since_epoch().count());
+        const auto next=candidates.next_name_lookup(ticks);
+        if(next&&candidates.name_lookup_uses_certificate(next->first))return next;
         for(auto it=alternateTargets_.begin();it!=alternateTargets_.end();) {
             const auto endpoint=candidates.select(*it);
             if(!endpoint||ticks>=candidates.name_lookup_deadline(*it)) {
@@ -3284,7 +3313,7 @@ public:
     ~AirDropNameLookups(){close();}
     bool close() {
         bool ok=true;for(auto& job:jobs_)if(job&&!release(job))ok=false;
-        receiver_.cancel_data_query();return identity_.close()&&ok;
+        receiver_.cancel_data_query();return (!identity_||identity_->close())&&ok;
     }
     bool restore_discovery_channel(bool selected=false) {
         if(!alternateSince_)return true;
@@ -3316,9 +3345,9 @@ public:
                     <<L" elapsed_ms="<<(now-job->started)/1000<<L'\n'<<std::flush;
             }
             if(state!=Lookup::State::active) {
-                const bool certificateRejected=candidates.offer_client_certificate(job->id)&&job->lookup->certificate_rejected();
-                const bool retry=fresh&&job->lookup->name().empty()&&(job->lookup->retryable()||certificateRejected)&&
-                    candidates.retry_name_lookup(job->id,now,certificateRejected,channel_==6);
+                const bool retryWithCertificate=job->lookup->retry_with_client_certificate();
+                const bool retry=fresh&&job->lookup->name().empty()&&(job->lookup->retryable()||retryWithCertificate)&&
+                    candidates.retry_name_lookup(job->id,now,retryWithCertificate);
                 if(retry&&changeChannel_&&!alternateUsed_&&channel_==6&&job->attempt==1&&job->lookup->tcp_open_timed_out())
                     queue_alternate(candidates,job->id);
                 std::wcout<<L"airdrop_target_name_result target="<<job->id<<L" attempt="<<job->attempt
@@ -3341,14 +3370,16 @@ public:
             if(!pending)break;
             const auto attempt=candidates.mark_name_lookup_attempted(pending->first,now);
             if(!receiver_.name_peer_current(pending->second)){candidates.set_receiver_name(pending->first,{});continue;}
+            const bool offerCertificate=candidates.name_lookup_uses_certificate(pending->first);
+            if(offerCertificate&&!ensure_identity()){candidates.set_receiver_name(pending->first,{});continue;}
             auto job=std::make_unique<Job>();job->id=pending->first;job->attempt=attempt;job->started=now;job->endpoint=pending->second;
-            const bool offerCertificate=candidates.offer_client_certificate(job->id);
             std::wcout<<L"airdrop_target_name_started target="<<job->id<<L" attempt="<<attempt
                 <<L" channel="<<channel_<<L" offer_client_certificate="<<offerCertificate<<L'\n'<<std::flush;
             job->stream=std::make_unique<tx10ub::tcp::Stream>(self_,job->endpoint,
                 static_cast<std::uint16_t>(49152+((portOffset_+(job->id-1)*4+attempt-1)&0x3fff)),now);
-            job->lookup=std::make_unique<Lookup>(*job->stream,
-                candidates.name_lookup_deadline(job->id),identity_,now,offerCertificate);
+            const auto deadline=candidates.name_lookup_deadline(job->id);
+            job->lookup=offerCertificate?std::make_unique<Lookup>(*job->stream,deadline,*identity_,now):
+                std::make_unique<Lookup>(*job->stream,deadline,now);
             if(!receiver_.attach_name_stream(*job->stream))return 4;
             slot=std::move(job);
         }
@@ -3388,8 +3419,9 @@ int RunAirDropDiscover(NET_LUID luid,NET_IFINDEX index,const UCHAR (&self)[6],HA
                       tx10ub::usb::DiscoveryReceiver& receiver,const std::function<int()>& maintainAction,
                       ULONG channel,UnassociatedControl* control,USHORT awdlSequence,
                       const tx10ub::airdrop::SendBatch* file=nullptr,bool verboseLog=true,
-                      const awdlwin::mdns::Endpoint* selected=nullptr,bool offerCertificate=true) {
+                      const awdlwin::mdns::Endpoint* selected=nullptr) {
     using namespace tx10ub::airdrop;
+    bool offerCertificate=true;
     TransferStatus status(true,receiver.uses_ndiscap());
     const auto snapshot=receiver.airdrop_services();
     std::vector<awdlwin::mdns::Endpoint> targets;
@@ -3418,7 +3450,7 @@ int RunAirDropDiscover(NET_LUID luid,NET_IFINDEX index,const UCHAR (&self)[6],HA
         if(!retry.allowed(clock(),failure)||!receiver.retry_receive_healthy())
             return status.fail(failure.reason?failure.reason:L"interrupted",result,failure.httpStatus);
         if(failure.certificateRejected)offerCertificate=false;
-        std::wcout<<L"airdrop_discovery_retry=1\n"<<std::flush;
+        std::wcout<<L"airdrop_discovery_retry=1 reason="<<(failure.reason?failure.reason:L"interrupted")<<L'\n'<<std::flush;
         const auto resumeAt=(std::min)(retry.deadline(),clock()+500'000);
         while(clock()<resumeAt) {
             if(maintainAction){const auto error=maintainAction();if(error)return status.fail(L"interrupted",error);}
@@ -3440,10 +3472,11 @@ struct RadioHandoffWaiting {
 };
 
 bool ChangePeerDataChannel(tx10ub::usb::DiscoveryReceiver& receiver, UnassociatedControl& control,
-    ULONG& dataChannel, ULONG& actionChannel, unsigned next, bool receiving) {
+    ULONG& dataChannel, ULONG& actionChannel, unsigned next, bool receiving,
+    std::optional<std::uint8_t> discoveryWidth44=std::nullopt) {
     if (!receiver.uses_ndiscap() && !receiver.await_action_out_fence()) return false;
     if (!control.request_channel(dataChannel, next, [&] { return receiver.wait(1); }, receiving)) return false;
-    if (!receiver.set_fixed_channel(next)) return false;
+    if (!receiver.set_fixed_channel(next,discoveryWidth44)) return false;
     dataChannel = actionChannel = next;
     return true;
 }
@@ -3536,7 +3569,6 @@ int RunAirDropReceive(NET_LUID luid,NET_IFINDEX index,const UCHAR (&self)[6],HAN
     unsigned nextId=1;bool mdnsDue=true;
     bool standbyAnnouncementPending=false;
     tx10ub::airdrop::ReceiveDiscoveryRound discoveryRound;
-    bool uploadCommitted=false;
     ReceiveAckRate adaptiveAckRate;
     // Diagnostics: whether one of our frames is in flight while data arrives.
     bool receiveTxActive=false;
@@ -3678,8 +3710,7 @@ int RunAirDropReceive(NET_LUID luid,NET_IFINDEX index,const UCHAR (&self)[6],HAN
         if(tcpIdle&&announcedConnection){
             std::wcout<<events::ReceiveTcpIdle<<L'\n'<<std::flush;
             announcedConnection=false;
-            discoveryRound.tcp_ended(GetTickCount64(), uploadCommitted);
-            uploadCommitted = false;
+            discoveryRound.tcp_ended(GetTickCount64());
         }
         const auto& widePeer = discoveryRound.wide_peer();
         if (tcpIdle && discoveryRound.should_reopen(GetTickCount64(),
@@ -3690,7 +3721,7 @@ int RunAirDropReceive(NET_LUID luid,NET_IFINDEX index,const UCHAR (&self)[6],HAN
                 if (!ChangePeerDataChannel(receiver, *control, channel, actionChannel, 6, true)) return 4;
                 receiver.receive_application(receivePacket);
             }
-            discoveryRound.reset();
+            discoveryRound.reset(nextId);
             mdnsDue = true;
             std::wcout << L"airdrop_receive_discovery_reopened channel=" << channel << L'\n' << std::flush;
         }
@@ -3720,7 +3751,6 @@ int RunAirDropReceive(NET_LUID luid,NET_IFINDEX index,const UCHAR (&self)[6],HAN
             auto slot=std::find_if(connections.begin(),connections.end(),[](const auto& c){return !c.tcp;});
             if(slot==connections.end())return 4;
             slot->id=nextId++;if(!nextId)return 4;
-            uploadCommitted = false;
             slot->tcp=std::move(stream);slot->tls=std::make_unique<tx10ub::tls::Server>(identity);slot->activity=GetTickCount64();
             if(!slot->tls->healthy())return connectionFailure(L"tls_init",*slot);
             if(!worker.send(1,slot->id))return 4;
@@ -3734,12 +3764,9 @@ int RunAirDropReceive(NET_LUID luid,NET_IFINDEX index,const UCHAR (&self)[6],HAN
             lastTick=now;
         }
         for(auto& message:worker.take()){
-            // A new connection may already be using the current channel.
             if (message.type == 3 && !message.data.empty() &&
-                message.data.front() == tx10ub::receive_worker_protocol::UploadCommitted && message.connection == nextId - 1) {
-                uploadCommitted = !tcpIdle;
-                if (tcpIdle) discoveryRound.tcp_ended(GetTickCount64(), true);
-            }
+                message.data.front() == tx10ub::receive_worker_protocol::UploadCommitted && message.connection < nextId)
+                discoveryRound.upload_committed(message.connection);
             const auto c=std::find_if(connections.begin(),connections.end(),[&](const auto& item){return item.tcp&&item.id==message.connection;});
             if(c==connections.end())continue;
             if(message.type==3)c->closeRequested=true;
@@ -4302,7 +4329,8 @@ int RunPocDiscovery(int argc, wchar_t** argv, const std::atomic_bool* associatio
             const RadioHandoffWaiting waiting(wide?events::HandoffBrowseWide:events::HandoffBrowse);
             usbReceiver->set_airdrop_browse_log_channel(std::nullopt);
             usbReceiver->cancel_data_query();
-            if(!ChangePeerDataChannel(*usbReceiver,*control,channel,actionChannel,next,false))
+            const auto width=next==44?std::optional{static_cast<std::uint8_t>(wide?40:20)}:std::nullopt;
+            if(!ChangePeerDataChannel(*usbReceiver,*control,channel,actionChannel,next,false,width))
                 return control->stopped()?16:4;
             usbReceiver->set_airdrop_browse_log_channel(channel);
             std::wcout<<L"mdns_airdrop_browse_channel="<<channel<<L'\n'<<std::flush;
@@ -4347,7 +4375,6 @@ int RunPocDiscovery(int argc, wchar_t** argv, const std::atomic_bool* associatio
         const auto result=browse();
         if(result!=0)return result;
         awdlwin::mdns::Endpoint selected;
-        bool offerClientCertificate=true;
         if(selectTarget) {
             const auto invalidSelection = [] {
                 std::wcerr << events::FailurePrefix.data() << events::Connect << events::FailureReason.data()
@@ -4371,7 +4398,8 @@ int RunPocDiscovery(int argc, wchar_t** argv, const std::atomic_bool* associatio
             bool nameBatchUsed=false;
             const std::function<bool(unsigned,bool,bool)> changeNameChannel=[&](unsigned next,bool wide,bool selected) {
                 const RadioHandoffWaiting waiting(false,wide,!selected);
-                if(!ChangePeerDataChannel(*usbReceiver,*control,channel,actionChannel,next,false))return false;
+                const auto width=next==44?std::optional{static_cast<std::uint8_t>(wide?40:20)}:std::nullopt;
+                if(!ChangePeerDataChannel(*usbReceiver,*control,channel,actionChannel,next,false,width))return false;
                 if(next==44)nameBatchUsed=true;
                 return true;
             };
@@ -4408,7 +4436,7 @@ int RunPocDiscovery(int argc, wchar_t** argv, const std::atomic_bool* associatio
                         const auto error=browse();
                         if(!error)startNames();
                         return error;
-                    }, readCommittedTarget, &offerClientCertificate,
+                    }, readCommittedTarget,
                     [](unsigned round) {
                         std::wcout<<dropporter::discovery_timing::Line("target_list_published").c_str()
                                   <<L" round="<<round<<L'\n'<<std::flush;
@@ -4441,7 +4469,7 @@ int RunPocDiscovery(int argc, wchar_t** argv, const std::atomic_bool* associatio
             }
         }
         if(airdropDiscover)return RunAirDropDiscover(luid,index,self,device,*usbReceiver,maintainAction,channel,control.get(),nextDataSequence,
-            sendFile?&*sendFile:nullptr,discovery.verboseLog,selectTarget?&selected:nullptr,offerClientCertificate);
+            sendFile?&*sendFile:nullptr,discovery.verboseLog,selectTarget?&selected:nullptr);
         if(tcpConnectCheck)return RunTcpConnectCheck(luid,index,self,device,*usbReceiver,maintainAction,channel,control.get(),nextDataSequence);
         return result;
     };

@@ -266,78 +266,99 @@ inline bool IsOne(const std::map<std::string, std::string>& values, const char* 
     return std::string_view(Value(values, key)) == "1";
 }
 
-inline constexpr wchar_t MissingAdapterText[] =
-    L"対応するWi-Fi子機が見つかりません。USBポートに接続して、もう一度お試しください。";
-inline constexpr wchar_t SendStartFailure[] = L"送信を開始できませんでした。もう一度お試しください。";
-inline constexpr wchar_t ReceiveStartFailure[] = L"受信を開始できませんでした。もう一度お試しください。";
-inline constexpr wchar_t SendFileCountLimit[] = L"一度に送信できるファイルは100件までです。";
+enum class UiLanguage { Japanese, English };
+
+inline constexpr const wchar_t* Localize(UiLanguage language, const wchar_t* japanese, const wchar_t* english) noexcept {
+    return language == UiLanguage::Japanese ? japanese : english;
+}
+
+inline const wchar_t* MissingAdapterText(UiLanguage language) noexcept {
+    return Localize(language, L"対応するWi-Fi子機が見つかりません。USBポートに接続してからもう一度お試しください。", L"No supported Wi-Fi adapter found. Plug it into a USB port and try again.");
+}
+
+inline const wchar_t* SendStartFailure(UiLanguage language) noexcept {
+    return Localize(language, L"送信を開始できませんでした。もう一度お試しください。", L"Couldn't start sending. Try again.");
+}
+
+inline const wchar_t* ReceiveStartFailure(UiLanguage language) noexcept {
+    return Localize(language, L"受信を開始できませんでした。もう一度お試しください。", L"Couldn't start receiving. Try again.");
+}
+
+inline const wchar_t* SendFileCountLimit(UiLanguage language) noexcept {
+    return Localize(language, L"一度に送信できるファイルは100件までです。", L"You can send up to 100 files at a time.");
+}
 
 using supervisor::UnsupportedDriverReason;
 
-inline const wchar_t* AdapterFailureText(std::string_view reason) {
+inline const wchar_t* AdapterFailureText(std::string_view reason, UiLanguage language = UiLanguage::Japanese) {
     if (reason == tx10ub::probe_events::BluetoothUnavailable)
-        return L"パソコンのBluetoothが使えません。Windowsの「設定」→「Bluetoothとデバイス」でBluetoothをオンにしてください。スイッチが表示されない場合は、デバイス マネージャーでBluetoothアダプターを有効にしてください。";
-    if (reason == supervisor::MissingAdapterReason) return MissingAdapterText;
+        return Localize(language, L"このPCのBluetoothが使えません。Windowsの「設定」→「Bluetoothとデバイス」でBluetoothをオンにしてください。スイッチが表示されない場合は、デバイス マネージャーでBluetoothアダプターを有効にしてください。", L"Bluetooth is unavailable on this PC. In Windows Settings, go to Bluetooth & devices and turn on Bluetooth. If the switch is missing, enable your Bluetooth adapter in Device Manager.");
+    if (reason == supervisor::MissingAdapterReason) return MissingAdapterText(language);
     if (reason == supervisor::MultipleAdaptersReason)
-        return L"Wi-Fi子機を1台だけ接続してから、もう一度お試しください。";
+        return Localize(language, L"Wi-Fi子機を1台だけ接続してからもう一度お試しください。", L"Connect just one Wi-Fi adapter and try again.");
     if (reason == supervisor::TransferHelperBusyReason)
-        return L"別のDrop Porterの通信処理が実行中です。終了してから、もう一度お試しください。";
-    if (reason == UnsupportedDriverReason) return L"このWi-Fi子機のドライバーは、現在のDrop Porterに対応していません。";
+        return Localize(language, L"Drop Porterで別の送受信が進行中です。終わってからもう一度お試しください。", L"Another Drop Porter transfer is in progress. Wait for it to finish, then try again.");
+    if (reason == "kept_radio_recovery_required")
+        return Localize(language, L"前回の送受信に使ったWi-Fi子機を元に戻してからもう一度お試しください。", L"Restore Wi-Fi on the adapter used for the last transfer and try again.");
+    if (reason == supervisor::ForeignRadioClaimReason)
+        return Localize(language, L"前回この子機を使ったWindowsアカウントでDrop Porterを開き、Wi-Fiを元に戻してください。", L"Open Drop Porter from the Windows account that last used this adapter, then restore Wi-Fi.");
+    if (reason == UnsupportedDriverReason) return Localize(language, L"このWi-Fi子機のドライバーは現在のDrop Porterに対応していません。", L"This version of Drop Porter doesn't support the driver for this Wi-Fi adapter.");
     return L"";
 }
 
-inline const wchar_t* RecoveryFailureText(std::string_view reason) noexcept {
+inline const wchar_t* RecoveryFailureText(std::string_view reason, UiLanguage language = UiLanguage::Japanese) noexcept {
     if (reason == UnsupportedDriverReason)
-        return AdapterFailureText(reason);
+        return AdapterFailureText(reason, language);
     if (reason == supervisor::MissingAdapterReason)
-        return L"Wi-Fi子機を接続してから、もう一度お試しください。";
+        return Localize(language, L"Wi-Fi子機を接続してからもう一度お試しください。", L"Connect the Wi-Fi adapter and try again.");
     if (reason == supervisor::RecoveryAdapterChangedReason)
-        return L"前に使っていたWi-Fi子機を同じUSBポートに接続してから、もう一度お試しください。";
+        return Localize(language, L"前に使っていたWi-Fi子機を同じUSBポートに接続してからもう一度お試しください。", L"Reconnect the Wi-Fi adapter you used before to the same USB port, then try again.");
     if (reason == supervisor::RecoveryOperationUnsettledReason)
-        return L"Drop PorterからWi-Fiを元に戻せません。WindowsのWi-Fi設定から接続してください。";
+        return Localize(language, L"Drop PorterからWi-Fiを元に戻せません。WindowsのWi-Fi設定から接続してください。", L"Drop Porter can't restore Wi-Fi. Reconnect in Windows Wi-Fi settings.");
     if (reason == supervisor::RecoverySnapshotMissingReason)
-        return L"この回のWi-Fi接続はDrop Porterから元に戻せません。WindowsのWi-Fi設定で接続を確認し、「接続済み」を押してください。";
-    return L"Wi-Fiを元に戻せませんでした。ほかのDrop Porterで送受信中なら終了を待ってください。Wi-Fiが切れている場合は、Windowsの設定から接続してください。";
+        return Localize(language, L"元のWi-Fi接続はDrop Porterから戻せません。WindowsのWi-Fi設定で接続を確認してください。",
+            L"Drop Porter can't restore this connection. Check your connection in Windows Wi-Fi settings.");
+    return Localize(language, L"Wi-Fiを元に戻せませんでした。別の送受信が進行中なら終わるまで待ってください。Wi-Fiが切れている場合は、WindowsのWi-Fi設定から接続してください。", L"Couldn't restore Wi-Fi. If another Drop Porter transfer is in progress, wait for it to finish. If Wi-Fi is disconnected, reconnect in Windows Settings.");
 }
 
-inline std::wstring SendFailureText(const std::map<std::string, std::string>& result) {
+inline std::wstring SendFailureText(const std::map<std::string, std::string>& result, UiLanguage language = UiLanguage::Japanese) {
     const auto stage = std::string_view(Value(result, supervisor::FailureStageKey));
     const auto reason = std::string_view(Value(result, supervisor::FailureReasonKey));
     const auto http = std::string_view(Value(result, supervisor::FailureHttpStatusKey));
-    if (const auto* adapterFailure = AdapterFailureText(reason); *adapterFailure) return adapterFailure;
-    if (reason == "not_found") return L"送信先が見つかりませんでした。";
-    if (reason == "target_not_unique") return L"送信先を選び直してください。";
+    if (const auto* adapterFailure = AdapterFailureText(reason, language); *adapterFailure) return adapterFailure;
+    if (reason == "not_found") return Localize(language, L"送信先が見つかりませんでした。", L"No receiving device found.");
+    if (reason == "target_not_unique") return Localize(language, L"送信先を選び直してください。", L"Choose the receiving device again.");
     if (reason == "timeout") {
-        if (stage == tx10ub::probe_events::Select) return L"送信先を選ぶ時間が過ぎました。もう一度「送信先を探す」を押してください。";
-        if (stage == tx10ub::probe_events::Discovery) return L"送信先を探す時間が過ぎました。もう一度お試しください。";
-        if (stage == tx10ub::probe_events::Ask) return L"相手の受信許可を待っている間に時間切れになりました。";
-        if (stage == tx10ub::probe_events::Upload) return L"転送が時間切れになりました。相手の端末でファイルを確認してください。";
-        return L"相手の端末との接続が時間切れになりました。";
+        if (stage == tx10ub::probe_events::Select) return Localize(language, L"送信先を選ぶ時間が切れました。もう一度「送信先を探す」を押してください。", L"The time to choose a device has expired. Select Find devices again.");
+        if (stage == tx10ub::probe_events::Discovery) return Localize(language, L"送信先を探す時間が切れました。もう一度お試しください。", L"The search for nearby devices timed out. Try again.");
+        if (stage == tx10ub::probe_events::Ask) return Localize(language, L"相手の受信許可を待っている間に時間切れになりました。", L"The request timed out while waiting for the recipient to accept.");
+        if (stage == tx10ub::probe_events::Upload) return Localize(language, L"転送が時間切れになりました。相手の端末でファイルを確認してください。", L"The transfer timed out. Check the other device for the files.");
+        return Localize(language, L"相手の端末との接続が時間切れになりました。", L"The connection to the other device timed out.");
     }
-    if (reason == "http_error" && stage == tx10ub::probe_events::Ask && http == "403") return L"相手が受信を許可しませんでした。";
-    if (reason == "http_error" && stage == tx10ub::probe_events::Upload) return L"相手の端末がファイルを受け付けませんでした。";
+    if (reason == "http_error" && stage == tx10ub::probe_events::Ask && http == "403") return Localize(language, L"相手が受信を許可しませんでした。", L"The recipient declined the request.");
+    if (reason == "http_error" && stage == tx10ub::probe_events::Upload) return Localize(language, L"相手の端末がファイルを受け付けませんでした。", L"The other device didn't accept the files.");
     if (reason == "peer_expired" || reason == "connection_ended")
-        return L"相手の端末との通信が途切れました。";
-    if (reason == "send_failed" || reason == "receive_failed") return L"通信が途中で止まりました。";
-    if (reason == send_selection::InvalidReason) return L"選択したファイルは送信できません。選び直してください。";
-    if (reason == target_files::SelectionExpired) return L"選択した端末が一覧から外れました。もう一度送信先を探してください。";
-    if (stage == tx10ub::probe_events::Select || stage == tx10ub::probe_events::Discovery) return L"送信先をもう一度探してください。";
+        return Localize(language, L"相手の端末との通信が途切れました。", L"The connection to the other device was lost.");
+    if (reason == "send_failed" || reason == "receive_failed") return Localize(language, L"通信が途中で止まりました。", L"The connection dropped during the transfer.");
+    if (reason == send_selection::InvalidReason) return Localize(language, L"選んだファイルは送信できません。選び直してください。", L"These files can't be sent. Choose them again.");
+    if (reason == target_files::SelectionExpired) return Localize(language, L"選んだ端末が一覧から外れました。もう一度送信先を探してください。", L"The selected device is no longer on the list. Search for nearby devices again.");
+    if (stage == tx10ub::probe_events::Select || stage == tx10ub::probe_events::Discovery) return Localize(language, L"送信先をもう一度探してください。", L"Search for nearby devices again.");
     if (stage == tx10ub::probe_events::Connect || stage == tx10ub::probe_events::Tls || stage == tx10ub::probe_events::Discover || reason == "tls_error" || reason == "tls_init")
-        return L"相手の端末に接続できませんでした。";
-    if (stage == tx10ub::probe_events::Ask) return L"相手の受信許可が得られず、送信できませんでした。";
-    if (stage == tx10ub::probe_events::Upload) return L"相手の端末でファイルを確認してください。";
-    if (stage == tx10ub::probe_events::Preparing) return SendStartFailure;
+        return Localize(language, L"相手の端末に接続できませんでした。", L"Couldn't connect to the other device.");
+    if (stage == tx10ub::probe_events::Ask) return Localize(language, L"相手の受信許可が得られず、送信できませんでした。", L"The files couldn't be sent because the recipient didn't accept the request.");
+    if (stage == tx10ub::probe_events::Upload) return Localize(language, L"相手の端末でファイルを確認してください。", L"Check the other device for the files.");
+    if (stage == tx10ub::probe_events::Preparing) return SendStartFailure(language);
     return {};
 }
 
-inline const wchar_t* ReceiveFailureText(std::optional<tx10ub::receive_state::FailureReason> reason) {
+inline const wchar_t* ReceiveFailureText(std::optional<tx10ub::receive_state::FailureReason> reason, UiLanguage language = UiLanguage::Japanese) {
     using tx10ub::receive_state::FailureReason;
     if (!reason) return L"";
     switch (*reason) {
-    case FailureReason::ConnectionClosed: return L"相手の端末との通信が途切れました。";
-    case FailureReason::UploadTimedOut: return L"相手からのデータが届かず、受信を終了しました。";
-    case FailureReason::SaveFailed: return L"保存先を確認してから、保存されていないファイルを送り直してもらってください。";
-    default: return L"保存されていないファイルは、相手に送り直してもらってください。";
+    case FailureReason::ConnectionClosed: return Localize(language, L"相手の端末との通信が途切れました。", L"The connection to the other device was lost.");
+    case FailureReason::UploadTimedOut: return Localize(language, L"相手からのデータが届かず、受信を終了しました。", L"Receiving stopped because no data arrived from the sender.");
+    case FailureReason::SaveFailed: return Localize(language, L"保存先を確認してから、保存されていないファイルを送り直してもらってください。", L"Check the save location, then ask the sender to resend any files that weren't saved.");
+    default: return Localize(language, L"保存されていないファイルは、相手に送り直してもらってください。", L"Ask the sender to resend any files that weren't saved.");
     }
 }
 
@@ -346,6 +367,7 @@ enum class Restoration { NotNeeded, Restored, Kept, ReceiveUnverified, Unknown, 
 inline Restoration ClassifyRestoration(const std::map<std::string, std::string>& result) {
     // Left in the transfer state on purpose; the app restores it when it closes.
     if (IsOne(result, supervisor::RadioKeptKey)) return Restoration::Kept;
+    if (IsOne(result, supervisor::RecoveryRequiredKey)) return Restoration::Failed;
     const bool hasRestorationRequired = Value(result, supervisor::RestorationRequiredKey)[0] != '\0';
     const bool hasAp = Value(result, supervisor::ApRestoredKey)[0] != '\0';
     const bool hasAuxiliary = Value(result, supervisor::AuxiliaryRestoredKey)[0] != '\0';
@@ -362,32 +384,34 @@ inline bool RestorationNeedsAttention(Restoration value) {
     return value != Restoration::NotNeeded && value != Restoration::Restored && value != Restoration::Kept;
 }
 // Short addition to the status line; empty when nothing needs the user's attention.
-inline std::wstring RestorationStatus(Restoration value) {
+inline std::wstring RestorationStatus(Restoration value, UiLanguage language = UiLanguage::Japanese) {
     switch (value) {
-    case Restoration::Failed: return L"Wi-Fiを元の接続に戻せませんでした。";
+    case Restoration::Failed: return Localize(language, L"Wi-Fiを元の接続に戻せませんでした。", L"Couldn't restore the previous Wi-Fi connection.");
     case Restoration::Unknown:
-    case Restoration::ReceiveUnverified: return L"Wi-Fiの接続を確認してください。";
+    case Restoration::ReceiveUnverified: return Localize(language, L"Wi-Fiの接続を確認してください。", L"Check your Wi-Fi connection.");
     default: return {};
     }
 }
 // What the user can rely on or do about the Wi-Fi connection.
-inline std::wstring RestorationDetail(Restoration value) {
+inline std::wstring RestorationDetail(Restoration value, UiLanguage language = UiLanguage::Japanese) {
     switch (value) {
-    case Restoration::Restored: return L"Wi-Fiは元の接続に戻りました。";
+    case Restoration::Restored: return Localize(language, L"Wi-Fiは元の接続に戻りました。", L"Your previous Wi-Fi connection was restored.");
     case Restoration::ReceiveUnverified:
-        return L"Wi-Fiは元の接続に戻りました。通信が不安定な場合はWi-Fi子機を抜き差ししてください。";
+        return Localize(language, L"Wi-Fiは元の接続に戻りました。通信が不安定な場合はWi-Fi子機を抜き差ししてください。", L"Your previous Wi-Fi connection was restored. If the connection is unstable, unplug the Wi-Fi adapter and plug it back in.");
     case Restoration::Unknown:
-        return L"Wi-Fiにつながっていない場合は、WindowsのWi-Fi設定から接続し直してください。";
+        return Localize(language, L"Wi-Fiにつながっていない場合は、WindowsのWi-Fi設定から接続し直してください。", L"If Wi-Fi is disconnected, reconnect in Windows Wi-Fi settings.");
     case Restoration::Failed:
-        return L"WindowsのWi-Fi設定から接続し直してください。つながらない場合はWi-Fi子機を抜き差ししてください。";
+        return Localize(language, L"WindowsのWi-Fi設定から接続し直してください。つながらない場合はWi-Fi子機を抜き差ししてください。", L"Reconnect in Windows Wi-Fi settings. If you still can't connect, unplug the Wi-Fi adapter and plug it back in.");
     default: return {};
     }
 }
-// "<outcome>" or "<outcome>。<restoration status>"
-inline std::wstring ResultStatus(std::wstring outcome, Restoration value) {
-    const auto restoration = RestorationStatus(value);
+// Join the outcome and restoration status with the punctuation for this language.
+inline std::wstring ResultStatus(std::wstring outcome, Restoration value, UiLanguage language = UiLanguage::Japanese) {
+    const auto restoration = RestorationStatus(value, language);
     if (restoration.empty()) return outcome;
-    if (!outcome.ends_with(L"。")) outcome += L"。";
+    const auto* period = Localize(language, L"。", L".");
+    if (!outcome.ends_with(period)) outcome += period;
+    if (language == UiLanguage::English) outcome += L" ";
     return outcome + restoration;
 }
 inline void AppendLine(std::wstring& text, const std::wstring& line) {
@@ -435,31 +459,31 @@ inline std::optional<SendProgress> ParseSendProgress(const std::map<std::string,
     return progress;
 }
 
-inline std::wstring SendProgressText(const std::map<std::string, std::string>& values) {
+inline std::wstring SendProgressText(const std::map<std::string, std::string>& values, UiLanguage language = UiLanguage::Japanese) {
     const auto progress=ParseSendProgress(values);
     if(!progress)return L"";
     const auto processed=progress->processed,total=progress->total,elapsed=progress->elapsedMs;
     const auto percent=total?(std::min)(std::uint64_t{99},processed*100/total):0;
     std::wostringstream text;
-    text<<L"進捗（目安）"<<percent<<L"%\r\n"<<std::fixed<<std::setprecision(1)
+    text<<Localize(language, L"進捗（目安）", L"Estimated progress: ")<<percent<<L"%\r\n"<<std::fixed<<std::setprecision(1)
         <<static_cast<double>(processed)/(1024*1024)<<L"/"<<static_cast<double>(total)/(1024*1024)
-        <<L"MiB　経過"<<elapsed/1000<<L"秒";
+        <<Localize(language, L"MiB\r\n経過 ", L"MiB\r\nElapsed: ")<<elapsed/1000<<Localize(language, L"秒", L" sec");
     return text.str();
 }
 
-inline std::wstring SendPhaseText(supervisor::Phase phase,bool submitted) {
-    if(phase==supervisor::Phase::Preparing)return L"送信の準備中です。";
-    if(phase==supervisor::Phase::PreparingAdapter)return L"送信の準備中：デバイスを確認しています。";
-    if(phase==supervisor::Phase::PreparingNetwork)return L"送信の準備中：Wi-Fiを切り替えています。";
-    if(phase==supervisor::Phase::PreparingRadio)return L"送信の準備中：通信を準備しています。";
-    if(phase==supervisor::Phase::Discovering)return L"送信先を探しています。";
-    if(phase==supervisor::Phase::Connecting)return L"選択したデバイスに接続しています。";
-    if(phase==supervisor::Phase::Selecting)return submitted?L"選択したデバイスに接続しています。":L"送信先を選んで送信を押してください。";
-    if(phase==supervisor::Phase::WaitingAccept)return L"相手の受信許可を待っています。";
-    if(phase==supervisor::Phase::Sending)return L"送信中です。";
-    if(phase==supervisor::Phase::Finalizing)return L"相手の端末で受信が完了するのを待っています。";
-    if(phase==supervisor::Phase::Restoring)return L"Wi-Fiを復旧しています。";
-    return L"送信処理中です。";
+inline std::wstring SendPhaseText(supervisor::Phase phase,bool submitted, UiLanguage language = UiLanguage::Japanese) {
+    if(phase==supervisor::Phase::Preparing)return Localize(language, L"送信の準備中です。", L"Getting ready to send.");
+    if(phase==supervisor::Phase::PreparingAdapter)return Localize(language, L"Wi-Fi子機を確認しています。", L"Checking the Wi-Fi adapter.");
+    if(phase==supervisor::Phase::PreparingNetwork)return Localize(language, L"Wi-Fiを切り替えています。", L"Switching Wi-Fi connections.");
+    if(phase==supervisor::Phase::PreparingRadio)return Localize(language, L"通信を準備しています。", L"Setting up the wireless connection.");
+    if(phase==supervisor::Phase::Discovering)return Localize(language, L"送信先を探しています。", L"Looking for nearby devices.");
+    if(phase==supervisor::Phase::Connecting)return Localize(language, L"選んだ端末に接続しています。", L"Connecting to the selected device.");
+    if(phase==supervisor::Phase::Selecting)return submitted?Localize(language, L"選んだ端末に接続しています。", L"Connecting to the selected device."):Localize(language, L"送信先を選んでください。", L"Select a device to send to.");
+    if(phase==supervisor::Phase::WaitingAccept)return Localize(language, L"相手の受信許可を待っています。", L"Waiting for the recipient to accept.");
+    if(phase==supervisor::Phase::Sending)return Localize(language, L"送信中です。", L"Sending files.");
+    if(phase==supervisor::Phase::Finalizing)return Localize(language, L"相手の端末で受信が完了するのを待っています。", L"Waiting for the other device to finish receiving.");
+    if(phase==supervisor::Phase::Restoring)return Localize(language, L"Wi-Fiを元に戻しています。", L"Restoring Wi-Fi.");
+    return Localize(language, L"送信中です。", L"Sending files.");
 }
 
 struct TargetRow {
@@ -473,19 +497,19 @@ inline bool IsTargetPeerMac(std::string_view value) {
     return value.size() == 12 && value.find_first_not_of("0123456789abcdef") == std::string_view::npos;
 }
 
-inline std::wstring FormatTargetLabel(std::wstring label) {
+inline std::wstring FormatTargetLabel(std::wstring label, UiLanguage language = UiLanguage::Japanese) {
     // The probe appends an address suffix. Strip only its separator, including
     // from previously saved labels that still contain it.
     const auto suffix = label.rfind(L" [");
     if (suffix != std::wstring::npos && label.size() - suffix == 11 &&
         label[suffix + 4] == L':' && label[suffix + 7] == L':' && label.back() == L']') {
         label.erase(suffix, 1);
-        if (suffix == 0) label.insert(0, L"デバイス");
+        if (suffix == 0) label.insert(0, Localize(language, L"端末", L"Device "));
     }
     return label;
 }
 
-inline std::optional<TargetList> ParseTargetList(std::string_view text) {
+inline std::optional<TargetList> ParseTargetList(std::string_view text, UiLanguage language = UiLanguage::Japanese) {
     if(text.size()>32768||!text.starts_with(target_files::Round))return std::nullopt;
     const auto lineEnd=text.find('\n');if(lineEnd==std::string_view::npos)return std::nullopt;
     TargetList list{};
@@ -535,61 +559,67 @@ inline std::optional<TargetList> ParseTargetList(std::string_view text) {
         std::wstring label(length>0?length:0,L' ');
         if(length>0)MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,bytes.data(),static_cast<int>(bytes.size()),label.data(),length);
         for(auto& ch:label)if(ch<32||ch==127||(ch>=0x202a&&ch<=0x202e)||(ch>=0x2066&&ch<=0x2069))ch=L' ';
-        if(label.empty()){label=L"デバイス"+std::to_wstring(id);freshName=false;}
-        list.rows.push_back({id,FormatTargetLabel(std::move(label)),std::move(peerMac),freshName});
+        if(label.empty()){label=Localize(language, L"端末", L"Device ")+std::to_wstring(id);freshName=false;}
+        if (language == UiLanguage::English && !freshName && !peerMac.empty()) {
+            const auto suffix = label.rfind(L" [");
+            const auto name = std::wstring_view(label).substr(0, suffix);
+            if (name == L"名前取得中") label.replace(0, name.size(), L"Looking up name");
+            else if (name == L"名前不明の端末" || name == L"名前不明のデバイス") label.replace(0, name.size(), L"Unknown device");
+        }
+        list.rows.push_back({id,FormatTargetLabel(std::move(label), language),std::move(peerMac),freshName});
     }
     return list;
 }
 
-inline bool ValidateSelectedFile(const std::filesystem::path& path, std::wstring& reason, std::uint64_t* bytes = nullptr) {
+inline bool ValidateSelectedFile(const std::filesystem::path& path, std::wstring& reason, std::uint64_t* bytes = nullptr, UiLanguage language = UiLanguage::Japanese) {
     UniqueHandle file(CreateFileW(path.c_str(), FILE_READ_ATTRIBUTES,
         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
         FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
     if (!file) {
-        reason = L"選択したファイルを開けません。ファイルを確認してください。";
+        reason = Localize(language, L"選んだファイルを開けません。ファイルを確認してください。", L"Couldn't open the selected file. Check the file and try again.");
         return false;
     }
     BY_HANDLE_FILE_INFORMATION info{};
     if (!GetFileInformationByHandle(file.get(), &info)) {
-        reason = L"選択したファイルは送信できません。選び直してください。";
+        reason = Localize(language, L"選んだファイルは送信できません。選び直してください。", L"These files can't be sent. Choose them again.");
         return false;
     }
     if ((info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
-        reason = L"フォルダーは送信できません。ファイルを選んでください。";
+        reason = Localize(language, L"フォルダーは送信できません。ファイルを選んでください。", L"Folders can't be sent. Choose the files you want to send.");
         return false;
     }
     if ((info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0 || GetFileType(file.get()) != FILE_TYPE_DISK) {
-        reason = L"通常のファイルを選んでください。";
+        reason = Localize(language, L"ショートカットや特殊なファイルは送信できません。通常のファイルを選び直してください。", L"Shortcuts and special files can't be sent. Choose a regular file.");
         return false;
     }
     LARGE_INTEGER size{};
     if (!GetFileSizeEx(file.get(), &size) || size.QuadPart < 0) {
-        reason = L"選択したファイルは送信できません。選び直してください。";
+        reason = Localize(language, L"選んだファイルは送信できません。選び直してください。", L"These files can't be sent. Choose them again.");
         return false;
     }
     if (bytes) *bytes = static_cast<std::uint64_t>(size.QuadPart);
     return true;
 }
 
-inline bool ValidateSelectedFiles(const std::vector<std::filesystem::path>& paths, std::uint64_t& total, std::wstring& error) {
+inline bool ValidateSelectedFiles(const std::vector<std::filesystem::path>& paths, std::uint64_t& total, std::wstring& error, UiLanguage language = UiLanguage::Japanese) {
     using namespace tx10ub::send_files;
     total = 0;
     if (paths.empty()) return false;
     if (paths.size() > MaxFiles) {
-        error = SendFileCountLimit;
+        error = SendFileCountLimit(language);
         return false;
     }
     std::vector<std::wstring> names;
     for (const auto& path : paths) {
         std::uint64_t size = 0;
-        if (!ValidateSelectedFile(path, error, &size)) return false;
+        if (!ValidateSelectedFile(path, error, &size, language)) return false;
         if (size > MaxBytes - total) {
-            error = L"送信するファイルの合計サイズは8 GiB未満にしてください。";
+            error = Localize(language, L"送信するファイルの合計サイズは8GiB未満にしてください。", L"The files must total less than 8 GiB.");
             return false;
         }
         auto name = path.filename().wstring();
         if (std::any_of(names.begin(), names.end(), [&](const auto& existing) { return SameFileName(existing, name); })) {
-            error = L"同じ名前のファイルが含まれています。片方を外すか、名前を変更してください。";
+            error = Localize(language, L"同じ名前のファイルが含まれています。片方を外すか、名前を変更してください。", L"Two of the files have the same name. Remove or rename one of them.");
             return false;
         }
         names.push_back(std::move(name));
@@ -619,25 +649,22 @@ inline std::wstring SafeDisplayText(std::wstring value, std::size_t maxLength = 
     return value;
 }
 
-// Owner process recorded in a session's request.json, or 0 when unreadable.
-inline DWORD RequestOwnerPid(const std::filesystem::path& request) {
-    const auto contents = ReadSmallTextFile(request);
-    if (!contents) return 0;
-    const auto key = request_file::Field(request_file::OwnerPid);
-    const auto at = contents->find(key);
-    if (at == std::string::npos) return 0;
-    unsigned long long value = 0;
-    std::size_t digits = 0;
-    for (auto i = at + key.size(); i < contents->size() && digits < 11; ++i, ++digits) {
-        const char ch = (*contents)[i];
-        if (ch < '0' || ch > '9') break;
-        value = value * 10 + static_cast<unsigned>(ch - '0');
-    }
-    return digits && value <= MAXDWORD ? static_cast<DWORD>(value) : 0;
-}
-
 inline bool HasMarker(const std::filesystem::path& file, std::string_view content) {
     return ReadSmallTextFile(file) == content;
+}
+
+inline bool RequestBelongsToAppRun(const std::filesystem::path& request, DWORD pid) {
+    if (!pid) return false;
+    const auto attributes = GetFileAttributesW(request.c_str());
+    if (attributes == INVALID_FILE_ATTRIBUTES ||
+        (attributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))) return false;
+    const auto contents = ReadSmallTextFile(request);
+    JsonValue parsed;
+    if (!contents || !JsonParser(*contents).Parse(parsed) || JsonUnsigned(parsed, request_file::OwnerPid) != pid)
+        return false;
+    const auto expected = JsonUnsigned(parsed, request_file::OwnerCreationTime);
+    UniqueHandle process(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid));
+    return expected && *expected != 0 && process && request_file::ProcessCreationTime(process.get()) == *expected;
 }
 
 // The newest session of this app run that left the Wi-Fi adapter in its transfer
@@ -655,11 +682,11 @@ inline std::optional<std::filesystem::path> FindKeptRadioSession(const std::file
             (attributes & FILE_ATTRIBUTE_REPARSE_POINT)) continue;
         if (!HasMarker(directory / session_markers::RadioKeptFileName, session_markers::RadioKeptContent) ||
             HasMarker(directory / session_markers::RadioAdoptedFileName, session_markers::RadioAdoptedContent) ||
+            HasMarker(directory / session_markers::RecoverySupersededFileName, session_markers::RecoverySupersededContent) ||
             HasMarker(directory / session_markers::RecoveryCompletedFileName, session_markers::RecoveryCompletedContent) ||
-            HasMarker(directory / session_markers::RecoveryDismissedFileName, session_markers::RecoveryDismissedContent) ||
             ReadSmallTextFile(directory / supervisor::RecoveryResultFileName)) continue;
         const auto request = directory / request_file::FileName;
-        if (RequestOwnerPid(request) != ownerPid) continue;
+        if (!RequestBelongsToAppRun(request, ownerPid)) continue;
         std::error_code timeError;
         const auto time = std::filesystem::last_write_time(request, timeError);
         if (!timeError && (!newest || time > newestTime)) {
@@ -671,7 +698,7 @@ inline std::optional<std::filesystem::path> FindKeptRadioSession(const std::file
 }
 
 inline std::optional<std::filesystem::path> FindPendingWifiRecovery(const std::filesystem::path& sessions,
-                                                                   DWORD runningOwnerPid = 0) {
+    DWORD runningOwnerPid = 0, bool (*adapterPresent)(const std::filesystem::path&) = nullptr) {
     if (sessions.empty()) return std::nullopt;
     using supervisor::Phase;
     constexpr Phase activePhases[]{Phase::PreparingNetwork, Phase::PreparingRadio, Phase::Discovering,
@@ -690,17 +717,26 @@ inline std::optional<std::filesystem::path> FindPendingWifiRecovery(const std::f
         const auto request = directory / request_file::FileName;
         const auto requestAttributes = GetFileAttributesW(request.c_str());
         if (requestAttributes == INVALID_FILE_ATTRIBUTES || (requestAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))) continue;
+        std::error_code timeError;
+        const auto time = std::filesystem::last_write_time(request, timeError);
+        if (timeError) continue;
         if (ReadSmallTextFile(directory / session_markers::RecoveryCompletedFileName) ==
-            session_markers::RecoveryCompletedContent) continue;
-        if (ReadSmallTextFile(directory / session_markers::RecoveryDismissedFileName) ==
-            session_markers::RecoveryDismissedContent) continue;
+            session_markers::RecoveryCompletedContent) {
+            continue;
+        }
+        if (HasMarker(directory / session_markers::RecoverySupersededFileName, session_markers::RecoverySupersededContent)) continue;
         // A later transfer took this state over, so that session owns its restoration.
         if (HasMarker(directory / session_markers::RadioAdoptedFileName, session_markers::RadioAdoptedContent)) continue;
         // The running app restores its own kept state when it closes. A kept state
         // left by an app that exited, or whose restoration failed, needs recovery.
         if (runningOwnerPid && HasMarker(directory / session_markers::RadioKeptFileName, session_markers::RadioKeptContent) &&
             !ReadSmallTextFile(directory / supervisor::RecoveryResultFileName) &&
-            RequestOwnerPid(request) == runningOwnerPid) continue;
+            RequestBelongsToAppRun(request, runningOwnerPid)) {
+            continue;
+        }
+
+        const auto result = ReadSmallTextFile(directory / supervisor::ResultFileName);
+        const auto values = result ? ParseKeyValues(*result) : std::map<std::string, std::string>{};
 
         const auto candidate = sessions / name.substr(0, name.size() - request_file::DirectorySuffix.size());
         const auto snapshotAttributes = GetFileAttributesW((candidate / session_markers::RadioSnapshotFileName).c_str());
@@ -709,8 +745,8 @@ inline std::optional<std::filesystem::path> FindPendingWifiRecovery(const std::f
             if (snapshotError == ERROR_FILE_NOT_FOUND || snapshotError == ERROR_PATH_NOT_FOUND) continue;
             // The snapshot directory is private to the elevated runtime.
             if (const auto recoveryResult = ReadSmallTextFile(directory / supervisor::RecoveryResultFileName)) {
-                const auto values = ParseKeyValues(*recoveryResult);
-                if (std::string_view(Value(values, supervisor::FailureReasonKey)) ==
+                const auto recoveryValues = ParseKeyValues(*recoveryResult);
+                if (std::string_view(Value(recoveryValues, supervisor::FailureReasonKey)) ==
                     supervisor::RecoverySnapshotMissingReason) continue;
             }
         } else if (snapshotAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) {
@@ -718,8 +754,7 @@ inline std::optional<std::filesystem::path> FindPendingWifiRecovery(const std::f
         }
 
         bool pending = false;
-        if (const auto result = ReadSmallTextFile(directory / supervisor::ResultFileName)) {
-            const auto values = ParseKeyValues(*result);
+        if (result) {
             const auto recovery = std::string_view(Value(values, supervisor::RecoveryRequiredKey));
             pending = recovery == "1" ||
                 (recovery.empty() && snapshotAttributes != INVALID_FILE_ATTRIBUTES &&
@@ -729,10 +764,8 @@ inline std::optional<std::filesystem::path> FindPendingWifiRecovery(const std::f
             const auto phase = supervisor::ParsePhase(std::string_view(*status).substr(0, last + 1));
             pending = std::find(std::begin(activePhases), std::end(activePhases), phase) != std::end(activePhases);
         }
-        if (!pending) continue;
-        std::error_code timeError;
-        const auto time = std::filesystem::last_write_time(request, timeError);
-        if (!timeError && (!newest || time > newestTime)) {
+        if (!pending || (adapterPresent && !adapterPresent(directory))) continue;
+        if (!newest || time > newestTime) {
             newest = request;
             newestTime = time;
         }
@@ -752,7 +785,12 @@ struct IncomingRequest {
     bool hasPreview = false;
 };
 
-inline std::optional<IncomingRequest> ParseIncomingRequest(std::string_view text) {
+inline std::wstring DisplaySenderName(std::string_view rawName, UiLanguage language) {
+    auto name = SafeDisplayText(WideFromUtf8(rawName));
+    return name.empty() ? Localize(language, L"近くの端末", L"Nearby device") : name;
+}
+
+inline std::optional<IncomingRequest> ParseIncomingRequest(std::string_view text, UiLanguage language = UiLanguage::Japanese) {
     JsonValue root;
     if (!JsonParser(text).Parse(root) || root.kind != JsonValue::Kind::Object) return std::nullopt;
     const auto token = JsonString(root, tx10ub::receive_state::TokenField);
@@ -764,14 +802,13 @@ inline std::optional<IncomingRequest> ParseIncomingRequest(std::string_view text
     request.token = *token;
     if (const auto* preview = JsonMember(root, receive_offer::HasPreviewField))
         request.hasPreview = preview->kind == JsonValue::Kind::Boolean && preview->text == "true";
-    request.sender = SafeDisplayText(WideFromUtf8(*sender));
-    if (request.sender.empty()) request.sender = L"近くのデバイス";
+    request.sender = DisplaySenderName(*sender, language);
     for (const auto& item : files->array) {
         const auto fileName = JsonString(item, tx10ub::receive_state::FileNameField);
         if (!fileName) return std::nullopt;
         ReceiveFile file;
         file.name = SafeDisplayText(WideFromUtf8(*fileName), 240);
-        if (file.name.empty()) file.name = L"ファイル";
+        if (file.name.empty()) file.name = Localize(language, L"ファイル", L"File");
         if (JsonMember(item, tx10ub::receive_state::FileSizeField)) {
             const auto parsedSize = JsonUnsigned(item, tx10ub::receive_state::FileSizeField);
             if (!parsedSize) return std::nullopt;
@@ -799,7 +836,7 @@ struct ReceiveState {
     std::vector<std::wstring> savedPaths;
 };
 
-inline std::optional<ReceiveState> ParseReceiveState(std::string_view text) {
+inline std::optional<ReceiveState> ParseReceiveState(std::string_view text, UiLanguage language = UiLanguage::Japanese) {
     JsonValue root;
     if (!JsonParser(text).Parse(root) || root.kind != JsonValue::Kind::Object) return std::nullopt;
     using namespace tx10ub::receive_state;
@@ -808,7 +845,7 @@ inline std::optional<ReceiveState> ParseReceiveState(std::string_view text) {
     ReceiveState state;
     state.phase = *phase;
     if (const auto token = JsonString(root, TokenField); token && receive_offer::ValidToken(*token)) state.token = *token;
-    if (const auto sender = JsonString(root, SenderField)) state.sender = SafeDisplayText(WideFromUtf8(*sender));
+    if (const auto sender = JsonString(root, SenderField)) state.sender = DisplaySenderName(*sender, language);
     if (const auto name = JsonString(root, ReceiverNameField)) state.receiverName = SafeDisplayText(WideFromUtf8(*name));
     if (const auto expires = JsonString(root, ExpiresAtUtcField)) state.expiresAtUtc = WideFromUtf8(*expires);
     state.receivedBytes = JsonUnsigned(root, ReceivedBytesField);
@@ -863,54 +900,61 @@ inline std::wstring FormatBytes(std::uint64_t bytes) {
     return text.str();
 }
 
-inline std::wstring IncomingFilesText(const IncomingRequest& request) {
+inline std::wstring IncomingFilesText(const IncomingRequest& request, UiLanguage language = UiLanguage::Japanese) {
     std::wstring result;
     constexpr std::size_t maxRows = 100;
     const auto rows = (std::min)(request.files.size(), maxRows);
     for (std::size_t index = 0; index < rows; ++index) {
         if (!result.empty()) result += L"\r\n";
         result += request.files[index].name;
-        if (request.files[index].size) result += L"（" + FormatBytes(*request.files[index].size) + L"）";
+        if (request.files[index].size)
+            result += Localize(language, L"（", L" (") + FormatBytes(*request.files[index].size) +
+                Localize(language, L"）", L")");
     }
-    if (request.files.size() > rows) result += L"\r\nほか" + std::to_wstring(request.files.size() - rows) + L"件";
+    if (request.files.size() > rows) result += Localize(language, L"\r\nほか", L"\r\n") + std::to_wstring(request.files.size() - rows) + Localize(language, L"件", L" more");
     return result;
 }
-inline std::wstring IncomingSizeText(const IncomingRequest& request) {
-    std::uint64_t total=0;
-    bool known=true;
-    for(const auto& file:request.files) {
-        if(!file.size || *file.size>(std::numeric_limits<std::uint64_t>::max)()-total) {known=false;break;}
-        total+=*file.size;
+inline std::optional<std::uint64_t> IncomingTotalBytes(const IncomingRequest& request) noexcept {
+    std::uint64_t total = 0;
+    for (const auto& file : request.files) {
+        if (!file.size || *file.size > (std::numeric_limits<std::uint64_t>::max)() - total)
+            return std::nullopt;
+        total += *file.size;
     }
-    return known ? L"合計 " + FormatBytes(total) : L"合計サイズ不明";
+    return total;
 }
 
-inline std::wstring SavedPathsText(const ReceiveState& state) {
+inline std::wstring IncomingSizeText(const IncomingRequest& request, UiLanguage language = UiLanguage::Japanese) {
+    const auto total = IncomingTotalBytes(request);
+    return total ? Localize(language, L"合計 ", L"Total ") + FormatBytes(*total) : Localize(language, L"合計サイズ不明", L"Total size unknown");
+}
+
+inline std::wstring SavedPathsText(const ReceiveState& state, UiLanguage language = UiLanguage::Japanese) {
     std::wstring result;
     for (std::size_t index = 0; index < state.savedPaths.size(); ++index) {
         if (!result.empty()) result += L"\r\n";
         result += SafeDisplayText(state.savedPaths[index], 1024);
         if (result.size() > 7000) {
-            result += L"\r\nほかの保存先があります。";
+            result += Localize(language, L"\r\nほかの保存済みファイルは省略しています。", L"\r\nOther saved files are not shown.");
             break;
         }
     }
     return result;
 }
 
-inline std::wstring ReceiveProgressText(const ReceiveState& state) {
+inline std::wstring ReceiveProgressText(const ReceiveState& state, UiLanguage language = UiLanguage::Japanese) {
     if (!state.receivedBytes) return {};
     if (!state.totalBytes || *state.receivedBytes > *state.totalBytes) {
-        auto result = L"受信済み：" + FormatBytes(*state.receivedBytes);
-        if (state.totalFiles) result += L"\r\nファイル数：" + std::to_wstring(*state.totalFiles);
+        auto result = Localize(language, L"受信済み ", L"Received: ") + FormatBytes(*state.receivedBytes);
+        if (state.totalFiles) result += Localize(language, L"\r\nファイル数 ", L"\r\nFiles: ") + std::to_wstring(*state.totalFiles) + Localize(language, L"件", L"");
         return result;
     }
     const auto estimatedPercent = *state.totalBytes ? static_cast<std::uint64_t>(
         static_cast<long double>(*state.receivedBytes) * 100.0L / static_cast<long double>(*state.totalBytes)) : 0;
     const auto percent = (std::min)(std::uint64_t{99}, estimatedPercent);
-    std::wstring result = L"受信中（目安）" + std::to_wstring(percent) + L"%　" +
+    std::wstring result = Localize(language, L"受信中（目安）", L"Estimated progress: ") + std::to_wstring(percent) + L"% " +
         FormatBytes(*state.receivedBytes) + L"/" + FormatBytes(*state.totalBytes);
-    if (state.totalFiles) result += L"\r\nファイル数：" + std::to_wstring(*state.totalFiles);
+    if (state.totalFiles) result += Localize(language, L"\r\nファイル数 ", L"\r\nFiles: ") + std::to_wstring(*state.totalFiles) + Localize(language, L"件", L"");
     return result;
 }
 
@@ -980,7 +1024,7 @@ inline bool PersistReceiveFolderPreference(const std::filesystem::path& file,
     return WriteLocalPreference(file, utf8);
 }
 
-inline void ApplyRememberedTargetNames(const std::filesystem::path& file, std::vector<TargetRow>& rows) {
+inline void ApplyRememberedTargetNames(const std::filesystem::path& file, std::vector<TargetRow>& rows, UiLanguage language = UiLanguage::Japanese) {
     if (file.empty() || std::none_of(rows.begin(), rows.end(), [](const TargetRow& row) {
         return !row.peerMac.empty();
     })) return;
@@ -994,7 +1038,7 @@ inline void ApplyRememberedTargetNames(const std::filesystem::path& file, std::v
             if (tab == std::string::npos || !IsTargetPeerMac(std::string_view(line).substr(0, tab)) ||
                 line.size() - tab - 1 > 267) continue;
             auto label = SafeDisplayText(WideFromUtf8(std::string_view(line).substr(tab + 1)), 267);
-            if (!label.empty()) names.emplace_back(line.substr(0, tab), FormatTargetLabel(std::move(label)));
+            if (!label.empty()) names.emplace_back(line.substr(0, tab), FormatTargetLabel(std::move(label), language));
         }
     }
     bool changed = false;
@@ -1111,8 +1155,11 @@ struct TransferView {
 };
 class SenderController {
 public:
-    SenderController(ShareLifecycle& lifecycle, TransferView& view);
+    SenderController(ShareLifecycle& lifecycle, TransferView& view, bool mayKeepRadio = true,
+        UiLanguage language = UiLanguage::Japanese);
 private:
+    const bool mayKeepRadio_;
+    const UiLanguage language_;
     ShareLifecycle& lifecycle_;
     TransferView& view_;
     std::vector<std::filesystem::path> selectedFiles_;
@@ -1175,14 +1222,17 @@ public:
     void SelectFile(const std::filesystem::path& path);
     const std::vector<std::filesystem::path>& SelectedFiles() const noexcept;
     std::wstring SelectionSizeText() const;
+    std::optional<std::uint64_t> SelectionTotalBytes() const noexcept { return selectedBytes_; }
     void SelectFiles(std::vector<std::filesystem::path> paths);
+    void ApplyFileSelection(std::vector<std::filesystem::path> paths, std::optional<std::uint64_t> bytes, std::wstring error);
     void TargetSelectionChanged();
 };
 
 class ReceiverController {
 public:
-    ReceiverController(ShareLifecycle& lifecycle, TransferView& view);
+    ReceiverController(ShareLifecycle& lifecycle, TransferView& view, UiLanguage language = UiLanguage::Japanese);
 private:
+    const UiLanguage language_;
     ShareLifecycle& lifecycle_;
     TransferView& view_;
     std::wstring downloadsPath_;
@@ -1198,12 +1248,13 @@ private:
     std::optional<IncomingRequest> incoming_;
     std::optional<ReceiveState> receiveState_;
     bool WaitingForOffer() const noexcept;
+    bool BeginStop(bool forSend);
     TransferResultDisplay result_;
     bool liveResultVisible_=true;
     supervisor::Phase supervisorPhase_ = supervisor::Phase::Unknown;
     std::wstring currentSender_;
     std::wstring currentFiles_;
-    std::wstring currentStatus_ = L"受信を開始するとWi-Fi接続が切断されます。";
+    std::wstring currentStatus_ = Localize(language_, L"待ち受けを開始すると、この子機のWi-Fi接続が切れます。", L"Wi-Fi disconnects on this adapter when you start listening.");
     std::wstring currentDetails_;
     UniqueHandle childProcess_;
     bool running_ = false;
@@ -1240,6 +1291,9 @@ public:
     TransferActivity Activity() const;
     std::size_t OfferFileCount() const noexcept;
     std::wstring OfferSizeText() const;
+    std::optional<std::uint64_t> OfferTotalBytes() const noexcept {
+        return incoming_ ? IncomingTotalBytes(*incoming_) : std::nullopt;
+    }
     const IncomingRequest* PendingOffer() const noexcept;
     std::wstring OfferPreviewPath() const;
     std::wstring OfferExpiration() const;

@@ -35,6 +35,7 @@ public:
     bool ready()const;
     bool closed()const;
     std::uint32_t error()const;
+    bool retry_with_client_certificate()const;
     bool certificate_rejected()const {
         return error()==0x80090327u; // SEC_E_CERT_UNKNOWN, including the peer's bad_certificate alert.
     }

@@ -72,6 +72,7 @@ Adapter DiscoverTransferAdapter();
 std::filesystem::path RealtekServiceDriverPath();
 // The connected supported adapter with this GUID; throws adapter_not_present.
 Adapter DiscoverAdapterByGuid(const GUID& guid);
+std::optional<FILETIME> DeviceLastArrival(std::wstring instance);
 std::array<UCHAR, 32> FileSha256(const std::filesystem::path& path);
 bool MatchesStockRealtekDigest(const std::array<UCHAR, 32>& digest);
 bool MatchesSharedRealtekDigest(const std::array<UCHAR, 32>& digest);

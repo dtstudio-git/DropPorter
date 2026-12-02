@@ -17,6 +17,8 @@ class ReceiveDiscoveryRound {
     std::optional<std::uint64_t> lastOther_, reopenAt_;
     std::optional<MacAddress> widePeer_;
     std::optional<std::uint64_t> wideOtherRequest_;
+    unsigned firstConnection_ = 1;
+    bool uploadCommitted_ = false;
 public:
     void observe(const MacAddress& peer, std::uint64_t now) {
         if (widePeer_) {
@@ -46,17 +48,22 @@ public:
         reopenAt_ = now + ReopenQuietMs;
     }
     const std::optional<MacAddress>& wide_peer() const { return widePeer_; }
-    void tcp_ended(std::uint64_t now, bool terminalResponse) {
-        if (terminalResponse)
-            widePeer_.reset();
-        reopenAt_ = now + (terminalResponse ? 0 : ReopenQuietMs);
+    void tcp_ended(std::uint64_t now) {
+        reopenAt_ = now + ReopenQuietMs;
+    }
+    void upload_committed(unsigned connection) {
+        if (connection >= firstConnection_) uploadCommitted_ = true;
     }
     bool should_reopen(std::uint64_t now, bool widePeerPresent = false) const {
+        if (uploadCommitted_) return true;
         if (widePeer_ && wideOtherRequest_ && now - *wideOtherRequest_ < RequesterLifetimeMs)
             return true;
         return reopenAt_ && now >= *reopenAt_ && !(widePeer_ && widePeerPresent);
     }
-    void reset() { *this = {}; }
+    void reset(unsigned nextConnection = 1) {
+        *this = {};
+        firstConnection_ = nextConnection;
+    }
 };
 
 // DNS-SD AirDrop advertisement, encoded without DNS compression. The existing

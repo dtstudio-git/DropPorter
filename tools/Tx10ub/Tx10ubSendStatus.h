@@ -118,12 +118,16 @@ public:
         else if(rateMbps==36)++rate36Packets_;
         else if(rateMbps==24)++rate24Packets_;
     }
-    void progress(std::uint64_t processed, std::uint64_t total, std::uint64_t elapsedMs) {
+    void progress(std::uint64_t processed, std::uint64_t total, std::uint64_t elapsedMs,
+                  std::uint64_t tcpAckedBytes = 0) {
         const bool firstFull=processed==total&&!reportedAllBytes_;
         if(haveProgress_&&elapsedMs-progressAt_<250&&!firstFull)return;
         if(processed==total)reportedAllBytes_=true;
         haveProgress_=true;progressAt_=elapsedMs;
-        if(output_)std::wcout << probe_events::ProgressPrefix.data() << probe_events::ProcessedKey << L'=' << processed
+        if(!output_)return;
+        if(elapsedMs<=10'000)std::wcout << L"airdrop_upload_ack elapsed_ms=" << elapsedMs
+            << L" tcp_acked_bytes=" << tcpAckedBytes << L'\n';
+        std::wcout << probe_events::ProgressPrefix.data() << probe_events::ProcessedKey << L'=' << processed
             << L' ' << probe_events::TotalKey << L'=' << total
             << L' ' << probe_events::ElapsedKey << L'=' << elapsedMs << L'\n' << std::flush;
     }
@@ -155,15 +159,24 @@ struct AttemptFailure {
 
 // Four attempts share one 20-second discovery budget. The caller additionally
 // requires the same fresh endpoint and a healthy USB/control owner.
+struct DiscoveryAttemptDeadline {
+    static constexpr std::uint64_t StageBudgetUs = 5'000'000;
+    std::uint64_t expiresAt, overallDeadline;
+
+    void begin_response_wait(std::uint64_t now) {
+        expiresAt = (std::min)(overallDeadline, now + StageBudgetUs);
+    }
+};
+
 class DiscoveryRetry {
     std::uint64_t began_;
     unsigned attempts_=0;
 public:
     explicit DiscoveryRetry(std::uint64_t now):began_(now){}
     std::uint64_t deadline()const{return began_+20'000'000;}
-    std::uint64_t begin_attempt(std::uint64_t now) {
+    DiscoveryAttemptDeadline begin_attempt(std::uint64_t now) {
         ++attempts_;
-        return (std::min)(deadline(),now+5'000'000);
+        return {(std::min)(deadline(),now+DiscoveryAttemptDeadline::StageBudgetUs), deadline()};
     }
     bool allowed(std::uint64_t now,const AttemptFailure& failure)const {
         return failure.retryable&&attempts_<4&&now>=began_&&now<deadline();

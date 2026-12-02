@@ -16,7 +16,7 @@ internal static class CommandLineSend
         }
         var path = Path.GetFullPath(file);
         var mac = peer.ToLowerInvariant();
-        var session = Native.DD_Create(0);
+        var session = Native.CreateSession(0);
         if (session == 0) return 1;
         int Command(BridgeCommand command, string? text = null, int index = -1) =>
             Native.DD_Command(session, TransferMode.Send, command, text, index);
@@ -43,15 +43,6 @@ internal static class CommandLineSend
             if (Value(ValueKind.TransferActive) == 1)
             {
                 Command(BridgeCommand.Cancel);
-                while (Value(ValueKind.TransferActive) == 1)
-                {
-                    await Task.Delay(150);
-                    Command(BridgeCommand.Poll);
-                }
-            }
-            // Restore a Wi-Fi state kept for further transfers before this process exits.
-            if (Command(BridgeCommand.RequestClose) != 1)
-            {
                 while (Value(ValueKind.TransferActive) == 1)
                 {
                     await Task.Delay(150);

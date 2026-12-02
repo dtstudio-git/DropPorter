@@ -1448,4 +1448,24 @@ std::pair<ULONG,ULONG> ReadRxSettings(const std::filesystem::path& probePath) {
     return {filter, data};
 }
 
+std::optional<FILETIME> DeviceLastArrival(std::wstring instance) {
+    DEVINST node{};
+    if (instance.empty() || CM_Locate_DevNodeW(&node, instance.data(), CM_LOCATE_DEVNODE_NORMAL) != CR_SUCCESS)
+        return std::nullopt;
+    const auto* profile = FindProfile(instance);
+    if (!profile) return std::nullopt;
+    if (!profile->usbDeviceIsNetworkFunction) {
+        DEVINST parent{};
+        if (CM_Get_Parent(&parent, node, 0) != CR_SUCCESS) return std::nullopt;
+        node = parent;
+    }
+    FILETIME time{};
+    ULONG size = sizeof(time);
+    DEVPROPTYPE type{};
+    if (CM_Get_DevNode_PropertyW(node, &DEVPKEY_Device_LastArrivalDate, &type,
+            reinterpret_cast<PBYTE>(&time), &size, 0) != CR_SUCCESS ||
+        type != DEVPROP_TYPE_FILETIME || size != sizeof(time) || !(time.dwLowDateTime || time.dwHighDateTime))
+        return std::nullopt;
+    return time;
+}
 } // namespace tx10ub::host

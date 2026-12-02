@@ -27,6 +27,7 @@ inline constexpr char UnsupportedDriverReason[] = "unsupported_driver_image";
 inline constexpr char MissingAdapterReason[] = "adapter_not_present";
 inline constexpr char MultipleAdaptersReason[] = "multiple_adapters_present";
 inline constexpr char TransferHelperBusyReason[] = "another_tx10ub_probe_or_receive_worker_is_running";
+inline constexpr char ForeignRadioClaimReason[] = "kept_radio_other_user";
 inline constexpr char RecoveryAdapterChangedReason[] = "runtime_recovery_adapter_identity_changed";
 inline constexpr char RecoveryOperationUnsettledReason[] = "runtime_recovery_lower_operation_not_settled";
 inline constexpr char RecoverySnapshotMissingReason[] = "runtime_recovery_snapshot_missing";
@@ -48,6 +49,14 @@ inline constexpr std::pair<RecoveryExit, const char*> RecoveryReasons[] = {
     {RecoveryExit::OperationUnsettled, RecoveryOperationUnsettledReason},
     {RecoveryExit::SnapshotMissing, RecoverySnapshotMissingReason},
 };
+
+inline constexpr unsigned NormalizeRecoveryExit(unsigned exitCode) noexcept {
+    if (exitCode == 0) return 0;
+    for (const auto& [code, reason] : RecoveryReasons) {
+        if (static_cast<unsigned>(code) == exitCode) return exitCode;
+    }
+    return static_cast<unsigned>(RecoveryExit::Failed);
+}
 
 inline constexpr RecoveryExit ClassifyRecoveryFailure(std::string_view reason) noexcept {
     for (const auto& [code, name] : RecoveryReasons) {

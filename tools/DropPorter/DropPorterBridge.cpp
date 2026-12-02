@@ -7,8 +7,10 @@
 #include <memory>
 #include <thread>
 #include <wlanapi.h>
+#include <cfgmgr32.h>
 
 #pragma comment(lib, "wlanapi.lib")
+#pragma comment(lib, "cfgmgr32.lib")
 
 using namespace dropporter;
 namespace {
@@ -18,7 +20,7 @@ constexpr bool IsTransferMode(TransferMode mode) {
     return mode==TransferMode::Send || mode==TransferMode::Receive;
 }
 
-bool HasConnectedWifi() noexcept {
+bool HasWifiInterface(const GUID* target = nullptr) noexcept {
     HANDLE client = nullptr;
     DWORD version = 0;
     if (WlanOpenHandle(2, nullptr, &version, &client) != ERROR_SUCCESS) return false;
@@ -27,7 +29,8 @@ bool HasConnectedWifi() noexcept {
     bool connected = false;
     if (WlanEnumInterfaces(client, nullptr, &interfaces) == ERROR_SUCCESS) {
         for (DWORD i = 0; i < interfaces->dwNumberOfItems; ++i) {
-            if (interfaces->InterfaceInfo[i].isState == wlan_interface_state_connected) {
+            const auto& item = interfaces->InterfaceInfo[i];
+            if (target ? IsEqualGUID(item.InterfaceGuid, *target) : item.isState == wlan_interface_state_connected) {
                 connected = true;
                 break;
             }
@@ -36,6 +39,16 @@ bool HasConnectedWifi() noexcept {
     }
     WlanCloseHandle(client, nullptr);
     return connected;
+}
+bool RecoveryAdapterPresent(const std::filesystem::path& directory) {
+    auto id = ReadSmallTextFile(directory / session_markers::RecoveryAdapterFileName);
+    if (!id || id->empty()) return false;
+    auto instance = WideFromUtf8(*id);
+    GUID guid{};
+    if (!instance.empty() && instance.front() == L'{' && SUCCEEDED(CLSIDFromString(instance.c_str(), &guid)))
+        return HasWifiInterface(&guid);
+    DEVINST device{};
+    return !instance.empty() && CM_Locate_DevNodeW(&device, instance.data(), CM_LOCATE_DEVNODE_NORMAL) == CR_SUCCESS;
 }
 static_assert(static_cast<int>(TextField::ChooseFile)==static_cast<int>(TransferField::ChooseFile));
 static_assert(static_cast<int>(TextField::PrimaryAction)==static_cast<int>(TransferField::PrimaryAction));
@@ -98,11 +111,13 @@ struct View final : TransferView {
 };
 struct Session {
     HWND owner;
+    const UiLanguage language;
     DWORD thread=GetCurrentThreadId();
     ShareLifecycle lifecycle;
     View sendView{*this},receiveView{*this};
-    SenderController send{lifecycle,sendView};
-    ReceiverController receive{lifecycle,receiveView};
+    // A windowless send has no subsequent transfers. Its runtime restores Wi-Fi before it reports completion.
+    SenderController send{lifecycle,sendView,owner!=nullptr,language};
+    ReceiverController receive{lifecycle,receiveView,language};
     bool closeReady=false;
     int resultTab=-1;
     unsigned resultRevision=0;
@@ -116,9 +131,13 @@ struct Session {
     // Restores the Wi-Fi state this app run kept, on close or once the setting is off.
     UniqueHandle restoreProcess;
     std::filesystem::path restoreRequest;
+    bool restoreLaunchFailed=false;
+    bool restoreViaBroker=false;
+    WORD recoveryTag=0;
     bool restoreCheckDue=true;
-    // A send waiting for the listening receive to stop, then started by Poll.
-    bool sendAfterReceive=false,startSendDue=false,receiveBlockedSend=false;
+    enum class ReceiveHandoff { None, Stopping, Ready };
+    ReceiveHandoff receiveHandoff=ReceiveHandoff::None;
+    bool receiveBlockedSend=false;
     bool BeginRestore();
     void CompleteRestoreLaunch(bool launched,HANDLE process,DWORD error);
     void PollRestore();
@@ -128,9 +147,9 @@ struct Session {
     std::optional<bool> AdvanceLaunch(HANDLE& process,DWORD& error);
     bool BeginBrokerTransaction(DWORD& error);
     void RestoreForeground();
-    explicit Session(HWND window):owner(window) {
-        sendView.text[static_cast<size_t>(TextField::PrimaryAction)]=L"送信先を探す";
-        sendView.text[static_cast<size_t>(TextField::Cancel)]=L"キャンセル";
+    explicit Session(HWND window, UiLanguage uiLanguage):owner(window),language(uiLanguage) {
+        sendView.text[static_cast<size_t>(TextField::PrimaryAction)]=Localize(language, L"送信先を探す", L"Find devices");
+        sendView.text[static_cast<size_t>(TextField::Cancel)]=Localize(language, L"キャンセル", L"Cancel");
         sendView.text[static_cast<size_t>(TextField::Status)]=send.Status();
         sendView.enabled[static_cast<size_t>(TextField::PrimaryAction)]=sendView.enabled[static_cast<size_t>(TextField::Cancel)]=sendView.enabled[static_cast<size_t>(TextField::Target)]=false;
         receiveView.text[static_cast<size_t>(TextField::FilePath)]=receive.ReceiveFolder();
@@ -140,7 +159,7 @@ struct Session {
     void Availability() {
         // A receive that only waits for a sender gives way to a send.
         const bool receiveBlocksSend=lifecycle.active==Operation::Receive && !receive.CanYieldToSend();
-        if(sendAfterReceive) send.WaitForReceiveStop();
+        if(receiveHandoff==ReceiveHandoff::Stopping) send.WaitForReceiveStop();
         else send.SetOtherModeBusy(receiveBlocksSend||lifecycle.active==Operation::Restore);
         receive.SetOtherModeBusy(lifecycle.active==Operation::Send||lifecycle.active==Operation::Restore);
     }
@@ -162,25 +181,25 @@ struct Session {
         if(send.IsStarting() || receive.IsStarting()) {
             auto& view=lifecycle.active==Operation::Send?sendView:receiveView;
             view.EnableControl(TransferField::Cancel,false);
-            view.SetControlText(TransferField::Status,L"準備を中止しています。");
+            view.SetControlText(TransferField::Status,Localize(language, L"準備を中止しています。", L"Cancelling setup."));
         }
     }
 };
 void View::OperationStarted() { session.Availability(); }
 void View::OperationFinished(Operation operation,bool restored) {
     const bool closeWasRequested=session.lifecycle.closeRequested;
+    using Handoff=Session::ReceiveHandoff;
+    const bool finishingHandoff=operation==Operation::Receive && session.receiveHandoff==Handoff::Stopping;
     session.closeReady=session.lifecycle.Finish(restored);
     session.restoreCheckDue=true;
-    if(operation==Operation::Receive && session.sendAfterReceive) {
-        session.sendAfterReceive=false;
-        session.startSendDue=!session.lifecycle.closeRequested && !closeWasRequested;
-    }
+    if(finishingHandoff)
+        session.receiveHandoff=restored && !closeWasRequested ? Handoff::Ready : Handoff::None;
     // The finished transfer may have kept its state; restore it before closing.
     if(session.closeReady && session.BeginRestore()) {
         session.closeReady=false;
         session.lifecycle.closeRequested=true;
     }
-    if(closeWasRequested && !session.closeReady) {
+    if((finishingHandoff && !restored) || (closeWasRequested && !session.closeReady)) {
         session.resultTab=static_cast<int>(operation==Operation::Send?TransferMode::Send:TransferMode::Receive);
         ++session.resultRevision;
     }
@@ -234,7 +253,12 @@ bool Session::BeginBrokerTransaction(DWORD& error) {
     const auto& parameters=pendingLaunch->parameters;
     auto transaction=std::make_unique<BrokerTransaction>();
     if(!transaction->event) {error=GetLastError();return false;}
-    const broker::RequestHeader header{broker::kRequestMagic,static_cast<DWORD>(parameters.size())};
+    WORD tag=0;
+    if(lifecycle.active==Operation::Restore) {
+        if(++recoveryTag==0) ++recoveryTag;
+        tag=recoveryTag;
+    }
+    const broker::RequestHeader header{broker::kRequestMagic,static_cast<DWORD>(parameters.size()),tag,0};
     transaction->message.resize(sizeof(header)+parameters.size()*sizeof(wchar_t));
     std::memcpy(transaction->message.data(),&header,sizeof(header));
     std::memcpy(transaction->message.data()+sizeof(header),parameters.data(),parameters.size()*sizeof(wchar_t));
@@ -308,7 +332,9 @@ std::optional<bool> Session::AdvanceLaunch(HANDLE& process,DWORD& error) {
     }
     if(request.bytes!=sizeof(request.reply) || request.reply.magic!=broker::kReplyMagic) {
         brokerTransaction.reset();
-        brokerProcess.reset();
+        // A recovery may already be running. The broker waits for that child
+        // and reports its exit code when the owner closes the connection.
+        if(lifecycle.active!=Operation::Restore) brokerProcess.reset();
         // An issued request may have succeeded. Keep the operation active and
         // request cancellation even if the process handle could not be obtained.
         return true;
@@ -338,31 +364,49 @@ void Session::PollLaunch() {
 }
 bool Session::BeginRestore() {
     if(lifecycle.active!=Operation::None || pendingLaunch) return false;
-    const auto kept=FindKeptRadioSession(UserSessionDirectory(),GetCurrentProcessId());
-    const auto runtime=FindRuntimeExecutable();
-    if(!kept || !runtime || !lifecycle.TryBegin(Operation::Restore)) return false;
-    restoreRequest=*kept;
+    auto kept=FindKeptRadioSession(UserSessionDirectory(),GetCurrentProcessId());
+    if(!kept || !lifecycle.TryBegin(Operation::Restore)) return false;
+    restoreRequest=std::move(*kept);
     Availability();
-    try {BeginLaunch(*runtime,L"--recover "+QuoteWindowsArgument(kept->wstring()));}
-    catch(...) {FinishRestore(false);return false;}
+    try {
+        const auto runtime=FindRuntimeExecutable();
+        const auto parameters=L"--recover "+QuoteWindowsArgument(restoreRequest.wstring());
+        if(runtime && parameters.size()<=broker::kMaxParameterChars) BeginLaunch(*runtime,parameters);
+        else restoreLaunchFailed=true;
+    } catch(...) {restoreLaunchFailed=true;}
     return true;
 }
 void Session::CompleteRestoreLaunch(bool launched,HANDLE process,DWORD) {
     if(launched && process) {restoreProcess.reset(process);return;}
+    if(launched && brokerProcess) {
+        brokerPipe.reset();
+        restoreProcess.reset(brokerProcess.release());
+        restoreViaBroker=true;
+        return;
+    }
     if(process) CloseHandle(process);
     FinishRestore(false);
 }
 void Session::PollRestore() {
+    if(std::exchange(restoreLaunchFailed,false)) {FinishRestore(false);return;}
     if(!restoreProcess || WaitForSingleObject(restoreProcess.get(),0)!=WAIT_OBJECT_0) return;
     DWORD exitCode=1;
     if(!GetExitCodeProcess(restoreProcess.get(),&exitCode)) exitCode=1;
+    if(std::exchange(restoreViaBroker,false))
+        exitCode=broker::IsRecoveryExitCode(recoveryTag,exitCode) ? exitCode & 0xff : 1;
     restoreProcess.reset();
-    FinishRestore(exitCode==0,static_cast<int>(exitCode));
+    FinishRestore(exitCode==0,static_cast<int>(supervisor::NormalizeRecoveryExit(exitCode)));
 }
+bool RecordResolvedRecovery(const std::filesystem::path& request) {
+    const auto directory = request.parent_path();
+    return HasMarker(directory / session_markers::RecoverySupersededFileName, session_markers::RecoverySupersededContent) ||
+        HasMarker(directory / session_markers::RecoveryCompletedFileName, session_markers::RecoveryCompletedContent) ||
+        WriteNewFile(directory / session_markers::RecoveryCompletedFileName, session_markers::RecoveryCompletedContent);
+}
+
 void Session::FinishRestore(bool restored,int exitCode) {
     if(restored) {
-        (void)WriteNewFile(restoreRequest.parent_path()/session_markers::RecoveryCompletedFileName,
-            session_markers::RecoveryCompletedContent);
+        (void)RecordResolvedRecovery(restoreRequest);
     } else {
         // A failed restore turns the kept state into a regular Wi-Fi recovery case.
         const auto result=std::string(supervisor::FailureReasonKey)+'='+supervisor::RecoveryFailureReason(exitCode)+'\n';
@@ -384,11 +428,57 @@ Session* Checked(void* handle) {
     auto* session=static_cast<Session*>(handle);
     return session && session->thread==GetCurrentThreadId()?session:nullptr;
 }
+struct PreparedSendFiles {
+    std::optional<std::vector<std::filesystem::path>> paths;
+    std::optional<std::uint64_t> bytes;
+    std::wstring error;
+};
+PreparedSendFiles PrepareSendFiles(const wchar_t* lines, UiLanguage language) {
+    PreparedSendFiles result;
+    try { result.paths = tx10ub::send_files::PathsFromLines(lines); }
+    catch (const std::length_error&) { result.error = SendFileCountLimit(language); }
+    catch (const std::invalid_argument&) {
+        result.error = Localize(language, L"ファイルを選び直してください。", L"Choose the files again.");
+    }
+    std::uint64_t bytes = 0;
+    if (result.paths && ValidateSelectedFiles(*result.paths, bytes, result.error, language))
+        result.bytes = bytes;
+    return result;
+}
+void ApplyPreparedSendFiles(Session& session, PreparedSendFiles& selection) {
+    if (!session.send.CanChooseFiles()) return;
+    if (!selection.paths) session.send.ReportUiError(std::move(selection.error));
+    else session.send.ApplyFileSelection(std::move(*selection.paths), selection.bytes, std::move(selection.error));
+}
+}
+// Preparation owns its input and never touches a session or its UI thread.
+extern "C" __declspec(dllexport) void* DD_PrepareSendFiles(const wchar_t* lines, int useEnglish) noexcept {
+    if (!lines) return nullptr;
+    try { return new PreparedSendFiles(PrepareSendFiles(lines, useEnglish ? UiLanguage::English : UiLanguage::Japanese)); }
+    catch (...) { return nullptr; }
+}
+extern "C" __declspec(dllexport) void DD_FreeSendFiles(void* selection) noexcept {
+    delete static_cast<PreparedSendFiles*>(selection);
+}
+extern "C" __declspec(dllexport) void DD_ApplySendFiles(void* handle, void* selection) noexcept {
+    auto* session = Checked(handle);
+    if (!session || session->depth || !session->send.CanChooseFiles()) return;
+    try {
+        if (selection) ApplyPreparedSendFiles(*session, *static_cast<PreparedSendFiles*>(selection));
+        else session->send.ReportUiError(Localize(session->language, L"ファイルを選び直してください。", L"Choose the files again."));
+    } catch (...) {
+        try { session->send.ReportUiError(Localize(session->language, L"ファイルを選び直してください。", L"Choose the files again.")); }
+        catch (...) {}
+    }
 }
 // All calls belong to the creating STA/UI thread. Text pointers remain valid until
 // the next command; the managed adapter copies them before making another call.
+extern "C" __declspec(dllexport) void* DD_CreateLocalized(HWND owner, int useEnglish) noexcept {
+    const auto language = useEnglish ? UiLanguage::English : UiLanguage::Japanese;
+    try {return new Session(owner, language);} catch(...) {return nullptr;}
+}
 extern "C" __declspec(dllexport) void* DD_Create(HWND owner) noexcept {
-    try {return new Session(owner);} catch(...) {return nullptr;}
+    return DD_CreateLocalized(owner, 0);
 }
 extern "C" __declspec(dllexport) int DD_Destroy(void* handle) noexcept {
     auto* s=Checked(handle);
@@ -401,18 +491,27 @@ extern "C" __declspec(dllexport) int DD_Command(void* handle,int modeId,int comm
     const auto command=static_cast<BridgeCommand>(commandId);
     if(command==BridgeCommand::RequestClose) {try {return s->RequestClose()?1:0;}catch(...){return -1;}}
     if(s->depth) return 0;
-    struct Scope {Session& s;explicit Scope(Session& v):s(v){++s.depth;}~Scope(){--s.depth;if(!s.depth && s.lifecycle.active==Operation::None && s.lifecycle.closeRequested){s.closeReady=true;s.lifecycle.closeRequested=false;}}} scope(*s);
+    struct Scope {
+        Session& s;
+        explicit Scope(Session& v):s(v){++s.depth;}
+        ~Scope(){
+            if(--s.depth==0 && s.lifecycle.active==Operation::None && s.lifecycle.closeRequested) {
+                s.lifecycle.closeRequested=false;
+                try {s.closeReady=s.RequestClose();} catch(...) {s.closeReady=false;}
+            }
+        }
+    } scope(*s);
     try {
         auto& view=mode==TransferMode::Send?s->sendView:s->receiveView;
         const auto openReceiveFolder = [&](const wchar_t* folder) {
             if (*folder && reinterpret_cast<INT_PTR>(ShellExecuteW(s->owner, L"open", folder, nullptr, nullptr, SW_SHOWNORMAL)) <= 32)
-                s->receive.ReportUiError(L"保存先フォルダーを開けませんでした。");
+                s->receive.ReportUiError(Localize(s->language, L"保存先フォルダーを開けませんでした。", L"Couldn't open the save location."));
         };
         switch(command) {
         case BridgeCommand::Poll:
             s->PollLaunch();s->send.PollChild();s->receive.PollChild();s->PollRestore();
-            if(s->startSendDue && s->lifecycle.active==Operation::None && !s->pendingLaunch) {
-                s->startSendDue=false;
+            if(s->receiveHandoff==Session::ReceiveHandoff::Ready && s->lifecycle.active==Operation::None && !s->pendingLaunch) {
+                s->receiveHandoff=Session::ReceiveHandoff::None;
                 s->send.StartSend();
             }
             // An offer arriving makes the listening receive no longer give way.
@@ -438,7 +537,8 @@ extern "C" __declspec(dllexport) int DD_Command(void* handle,int modeId,int comm
             if(mode==TransferMode::Send && s->lifecycle.active==Operation::Receive && !s->send.IsRunning() &&
                !s->send.IsStarting() && !s->send.SelectedFiles().empty()) {
                 // Stop a receive that is only waiting, then search for the send target.
-                if(!s->sendAfterReceive && s->receive.StopWaitingForSend()) s->sendAfterReceive=true;
+                if(s->receiveHandoff==Session::ReceiveHandoff::None && s->receive.StopWaitingForSend())
+                    s->receiveHandoff=Session::ReceiveHandoff::Stopping;
                 s->Availability();
                 break;
             }
@@ -479,19 +579,15 @@ extern "C" __declspec(dllexport) int DD_Command(void* handle,int modeId,int comm
         }
         case BridgeCommand::SelectSendFiles:
             if(mode==TransferMode::Send && path && s->send.CanChooseFiles()) {
-                std::vector<std::filesystem::path> files;
-                try {files = tx10ub::send_files::PathsFromLines(path);}
-                catch(const std::length_error&) {s->send.ReportUiError(SendFileCountLimit);break;}
-                catch(const std::invalid_argument&) {s->send.ReportUiError(L"ファイルを選び直してください。");break;}
-                s->send.SelectFiles(std::move(files));
+                auto selection = PrepareSendFiles(path, s->language);
+                ApplyPreparedSendFiles(*s, selection);
             }
             break;
         case BridgeCommand::RecordRecoveryCompleted: {
             if (mode != TransferMode::Send || !path) return -1;
             const std::filesystem::path request(path);
             if (!request.is_absolute() || request.filename() != request_file::FileName) return -1;
-            return WriteNewFile(request.parent_path() / session_markers::RecoveryCompletedFileName,
-                                session_markers::RecoveryCompletedContent) ? 1 : 0;
+            return RecordResolvedRecovery(request) ? 1 : 0;
         }
         case BridgeCommand::DismissRecovery:
         case BridgeCommand::RecordRecoveryFailure: {
@@ -514,7 +610,7 @@ extern "C" __declspec(dllexport) int DD_Command(void* handle,int modeId,int comm
             if(file) {
                 SHELLEXECUTEINFOW open{};open.cbSize=sizeof(open);open.fMask=SEE_MASK_NOASYNC|SEE_MASK_FLAG_NO_UI;
                 open.hwnd=s->owner;open.lpVerb=L"open";open.lpFile=file->c_str();open.nShow=SW_SHOWNORMAL;
-                if(!ShellExecuteExW(&open)) s->receive.ReportUiError(L"ファイルを開けませんでした。");
+                if(!ShellExecuteExW(&open)) s->receive.ReportUiError(Localize(s->language, L"ファイルを開けませんでした。", L"Couldn't open the file."));
             }break;
         }
         case BridgeCommand::OpenFolder:
@@ -532,14 +628,14 @@ extern "C" __declspec(dllexport) int DD_Command(void* handle,int modeId,int comm
                 PIDLIST_ABSOLUTE item=ILCreateFromPathW(file->c_str());
                 const bool shown=item && SUCCEEDED(SHOpenFolderAndSelectItems(item,0,nullptr,0));
                 if(item) ILFree(item);
-                if(!shown) s->receive.ReportUiError(L"フォルダーを開けませんでした。");
+                if(!shown) s->receive.ReportUiError(Localize(s->language, L"フォルダーを開けませんでした。", L"Couldn't open the folder."));
             }break;
         }
         default:return -1;
         }
         return 1;
     } catch(...) {
-        try {if(mode==TransferMode::Send)s->send.ReportUiError(L"処理中に問題が発生しました。");else s->receive.ReportUiError(L"処理中に問題が発生しました。");}catch(...){}
+        try {if(mode==TransferMode::Send)s->send.ReportUiError(Localize(s->language, L"処理中にエラーが起きました。もう一度お試しください。", L"Something went wrong. Try again."));else s->receive.ReportUiError(Localize(s->language, L"処理中にエラーが起きました。もう一度お試しください。", L"Something went wrong. Try again."));}catch(...){}
         return -1;
     }
 }
@@ -566,7 +662,7 @@ extern "C" __declspec(dllexport) int DD_Value(void* handle,int modeId,int kind,i
     case ValueKind::ShowRecoveryDriverHelp:
         return mode == TransferMode::Send &&
             field == static_cast<int>(supervisor::RecoveryExit::UnsupportedDriver);
-    case ValueKind::WifiConnected: return mode == TransferMode::Send && HasConnectedWifi();
+    case ValueKind::WifiConnected: return mode == TransferMode::Send && HasWifiInterface();
     case ValueKind::OfferFileCount: return mode == TransferMode::Receive ? static_cast<int>(s->receive.OfferFileCount()) : 0;
     case ValueKind::SendCompleted: return mode==TransferMode::Send && s->send.SendCompleted();
     case ValueKind::KeepRadio: return KeepRadioPreference();
@@ -580,10 +676,10 @@ extern "C" __declspec(dllexport) const wchar_t* DD_Text(void* handle,int modeId,
     auto& v=mode==TransferMode::Send?s->sendView:s->receiveView;
     const auto field=static_cast<TextField>(fieldId);
     if (mode == TransferMode::Send && field == TextField::RecoveryFailureMessage)
-        return RecoveryFailureText(supervisor::RecoveryFailureReason(index));
+        return RecoveryFailureText(supervisor::RecoveryFailureReason(index), s->language);
     if (mode==TransferMode::Send && (field==TextField::RecoveryRequestPath || field==TextField::RuntimePath)) {
         try {
-            const auto path=field==TextField::RecoveryRequestPath?FindPendingWifiRecovery(UserSessionDirectory(),GetCurrentProcessId()):FindRuntimeExecutable();
+            const auto path=field==TextField::RecoveryRequestPath?FindPendingWifiRecovery(UserSessionDirectory(),GetCurrentProcessId(),RecoveryAdapterPresent):FindRuntimeExecutable();
             s->recoveryText=path?path->wstring():L"";
             return s->recoveryText.c_str();
         } catch (...) {return L"";}
@@ -626,6 +722,17 @@ extern "C" __declspec(dllexport) const wchar_t* DD_Text(void* handle,int modeId,
     }
     return L"";
 }
+// Returns 1 for a known selection or offer size, including zero bytes.
+extern "C" __declspec(dllexport) int DD_FileSize(void* handle, int modeId, unsigned long long* bytes) noexcept {
+    const auto mode = static_cast<TransferMode>(modeId);
+    const auto* s = Checked(handle);
+    if (!s || !IsTransferMode(mode) || !bytes) return -1;
+    const auto size = mode == TransferMode::Send ? s->send.SelectionTotalBytes()
+        : s->receive.OfferTotalBytes();
+    *bytes = size.value_or(0);
+    return size.has_value() ? 1 : 0;
+}
+
 // Returns 1 with the current byte counts while a send/receive reports measurable progress.
 extern "C" __declspec(dllexport) int DD_Progress(void* handle,int modeId,unsigned long long* processed,unsigned long long* total) noexcept {
     const auto mode=static_cast<TransferMode>(modeId);

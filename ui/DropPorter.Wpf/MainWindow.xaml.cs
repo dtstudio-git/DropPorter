@@ -19,15 +19,15 @@ public partial class MainWindow : Window
     public TransferModel Send { get; } = new();
     public TransferModel Receive { get; } = new();
     private nint session;
-    private bool refreshing, invoking, allowClose, closeConfirmed, wasIncoming;
-    private bool recoveringWifi, transferWasActive;
-    private const long WifiCheckIntervalMs = 2000;
-    private bool wifiConnected;
-    private long nextWifiCheck;
-    private string recoveryRequest = "", recoveryMessage = "";
-    private (string Offer, OfferDecision Decision)? pendingReceiveDecision;
+    private string[]? pendingSendFiles;
+    private bool pickingSendFiles;
+    private bool refreshing, invoking, allowClose, closeConfirmed, closingPending, wasIncoming;
+    private readonly WifiRecovery wifiRecovery = new();
+    private bool devicesChanged;
+    private readonly ReceiveOfferDecision receiveOfferDecision = new();
     private int resultRevision;
     private SavedWindowPlacement? placementOnClose;
+    private SettingsWindow? settingsWindow;
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(250) };
     private readonly ReceiveNotifications receiveNotifications;
     public MainWindow()
@@ -46,7 +46,7 @@ public partial class MainWindow : Window
         }
         catch (Win32Exception)
         {
-            MessageBox.Show(this, "配布ページを開けませんでした。ブラウザーで「TP-Link」と使っているWi-Fi子機の製品名、「ドライバー」を検索してください。",
+            MessageBox.Show(this, UiText.DriverLinkError,
                 "Drop Porter", MessageBoxButton.OK, MessageBoxImage.Information);
         }
     }
@@ -55,17 +55,18 @@ public partial class MainWindow : Window
         WindowPlacement.Restore(this);
         try
         {
-            session = Native.DD_Create(new WindowInteropHelper(this).Handle);
-            if (session == 0) throw new InvalidOperationException("送受信の準備を開始できませんでした。");
+            session = Native.CreateSession(new WindowInteropHelper(this).Handle);
+            if (session == 0) throw new InvalidOperationException(UiText.TransferSetupError);
             // Registration can take over a second on a cold start; show the window first.
             // Until then Update() skips toasts, and the next refresh shows a pending offer.
             ContentRendered += RegisterNotifications;
-            recoveryRequest = Native.Text(session, TransferMode.Send, TextField.RecoveryRequestPath);
+            ((HwndSource)PresentationSource.FromVisual(this)!).AddHook(OnDeviceChange);
+            wifiRecovery.RefreshRequest(session);
             Refresh(); timer.Start();
         }
         catch (Exception error) when (error is DllNotFoundException or BadImageFormatException or EntryPointNotFoundException or InvalidOperationException)
         {
-            MessageBox.Show(this, "Drop Porterを起動できませんでした。配布ファイルをすべて展開し直してから開いてください。",
+            MessageBox.Show(this, UiText.StartupError,
                 "Drop Porter", MessageBoxButton.OK, MessageBoxImage.Error); Close();
         }
     }
@@ -74,11 +75,23 @@ public partial class MainWindow : Window
         ContentRendered -= RegisterNotifications;
         if (session != 0) receiveNotifications.Register();
     }
+    private nint OnDeviceChange(nint hwnd, int message, nint wParam, nint lParam, ref bool handled)
+    {
+        const int wmDeviceChange = 0x0219, dbtDevNodesChanged = 0x0007;
+        if (message == wmDeviceChange && wParam == dbtDevNodesChanged) devicesChanged = true;
+        return 0;
+    }
     private void Refresh()
     {
         if (session == 0) return;
         refreshing = true;
-        try { Send.Refresh(session, TransferMode.Send); Receive.Refresh(session, TransferMode.Receive); }
+        try
+        {
+            var sendState = Native.ReadTransferState(session, TransferMode.Send);
+            if (!sendState.CanChoose || closingPending || wifiRecovery.IsRestoring) pendingSendFiles = null;
+            Send.Apply(pendingSendFiles is null ? sendState : sendState.WithPendingSendFiles(pendingSendFiles));
+            Receive.Apply(Native.ReadTransferState(session, TransferMode.Receive));
+        }
         finally { refreshing = false; }
         if (Receive.IsIncoming && !wasIncoming)
         {
@@ -91,15 +104,12 @@ public partial class MainWindow : Window
             "yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var deadline)
             ? deadline : null;
         receiveNotifications.Update(offer, expiration, Receive.Peer, Receive.OfferNotificationText);
-        var transferActive = Native.DD_Value(session, TransferMode.Send, ValueKind.TransferActive) == 1;
-        if (transferWasActive && !transferActive)
+        wifiRecovery.RefreshTransferState(session);
+        if (devicesChanged && !wifiRecovery.IsTransferActive && !wifiRecovery.IsRestoring)
         {
-            recoveryRequest = Native.Text(session, TransferMode.Send, TextField.RecoveryRequestPath);
-            recoveryMessage = "";
-            nextWifiCheck = 0;
-            RecoveryDriverHelp.Visibility = Visibility.Collapsed;
+            devicesChanged = false;
+            wifiRecovery.RefreshRequest(session);
         }
-        transferWasActive = transferActive;
         UpdateRecoveryNotice();
         if (Native.DD_Value(session, TransferMode.Send, ValueKind.ConfirmClose) != 1) closeConfirmed = false;
         if (!invoking)
@@ -118,169 +128,96 @@ public partial class MainWindow : Window
             Close();
             return;
         }
-        if (!invoking && !recoveringWifi && pendingReceiveDecision is { } queued)
-        {
-            pendingReceiveDecision = null;
-            if (!closeConfirmed && queued.Offer == offer && expiration > DateTimeOffset.UtcNow)
-                Invoke(TransferMode.Receive, BridgeCommand.RespondToOffer, offer, (int)queued.Decision);
-        }
+        if (!invoking && !wifiRecovery.IsRunning &&
+            receiveOfferDecision.TakePending(offer, expiration, DateTimeOffset.UtcNow, closeConfirmed) is { } decision)
+            RespondToOffer(offer, decision);
     }
     private void Invoke(TransferMode mode, BridgeCommand command, string? path = null, int index = -1)
     {
-        if (session == 0 || invoking || recoveringWifi) return;
+        if (session == 0 || invoking || wifiRecovery.IsRunning) return;
         invoking = true;
         try { Native.DD_Command(session, mode, command, path, index); }
         finally { invoking = false; Refresh(); }
     }
-    private void CheckWifiConnection()
-    {
-        wifiConnected = Native.DD_Value(session, TransferMode.Send, ValueKind.WifiConnected) == 1;
-        nextWifiCheck = Environment.TickCount64 + WifiCheckIntervalMs;
-    }
-
     private void UpdateRecoveryNotice()
     {
-        // Restoring the Wi-Fi state kept for further transfers (on close, or after turning the setting off).
-        var restoringKept = session != 0 && Native.DD_Value(session, TransferMode.Send, ValueKind.RestoringRadio) == 1;
-        if (restoringKept)
+        wifiRecovery.RefreshRestoringState(session);
+        var restoringKept = wifiRecovery.IsRestoringKeptRadio;
+        var manualRestoring = wifiRecovery.IsRunning;
+        var closeReady = session != 0 && Native.DD_Value(session, TransferMode.Send, ValueKind.CloseReady) == 1;
+        if (closingPending && !restoringKept && !wifiRecovery.IsTransferActive && !closeReady) closingPending = false;
+        var closing = closingPending;
+        var showOverlay = closing || restoringKept;
+        var hasRequest = wifiRecovery.HasVisibleRequest;
+        BusyOverlay.Visibility = showOverlay ? Visibility.Visible : Visibility.Collapsed;
+        if (showOverlay)
         {
-            RecoveryNotice.Visibility = Visibility.Visible;
-            RecoveryButton.Visibility = DismissRecoveryButton.Visibility = Visibility.Collapsed;
-            RecoveryDriverHelp.Visibility = Visibility.Collapsed;
-            RecoveryStatus.Text = "Wi-Fiを元に戻しています。";
-            RecoveryStatusLine.IsBusy = true;
-            UpdateTaskbar();
-            TransferTabs.IsEnabled = false;
-            return;
+            BusyOverlayTitle.Text = closing ? UiText.ClosingTitle : UiText.RestoringWifi;
+            var detail = !closing ? "" : restoringKept ? UiText.RestoringWifi : wifiRecovery.IsTransferActive ? UiText.StoppingTransfer : "";
+            BusyOverlayDetail.Text = detail;
+            BusyOverlayDetail.Visibility = detail.Length != 0 ? Visibility.Visible : Visibility.Collapsed;
         }
-        var hasRequest = recoveryRequest.Length != 0;
-        if (session != 0 && hasRequest && !recoveringWifi && !transferWasActive &&
-            Environment.TickCount64 >= nextWifiCheck)
-            CheckWifiConnection();
-        RecoveryNotice.Visibility = hasRequest && (!wifiConnected || recoveringWifi)
-            ? Visibility.Visible : Visibility.Collapsed;
+        RecoveryNotice.Visibility = !showOverlay && (hasRequest || manualRestoring) ? Visibility.Visible : Visibility.Collapsed;
         RecoveryButton.Visibility = hasRequest ? Visibility.Visible : Visibility.Collapsed;
-        RecoveryButton.IsEnabled = hasRequest && !recoveringWifi && !transferWasActive;
+        RecoveryButton.IsEnabled = hasRequest && !manualRestoring && !wifiRecovery.IsTransferActive;
         DismissRecoveryButton.Visibility = RecoveryButton.Visibility;
         DismissRecoveryButton.IsEnabled = RecoveryButton.IsEnabled;
-        RecoveryButton.Content = RecoveryDriverHelp.Visibility == Visibility.Visible ? "もう一度試す" : "Wi-Fiを元に戻す";
-        RecoveryStatus.Text = recoveryMessage.Length != 0 ? recoveryMessage :
-            "前回の送受信後、Wi-Fiが元の接続に戻っていない可能性があります。";
-        RecoveryStatusLine.IsBusy = recoveringWifi;
-        UpdateTaskbar();
-        TransferTabs.IsEnabled = !recoveringWifi;
-    }
-
-    private bool CanResolveRecovery()
-    {
-        if (session == 0 || invoking || recoveringWifi || recoveryRequest.Length == 0 ||
-            Native.DD_Value(session, TransferMode.Send, ValueKind.TransferActive) != 0) return false;
-        CheckWifiConnection();
-        if (!wifiConnected) return true;
-        UpdateRecoveryNotice();
-        return false;
+        RecoveryDriverHelp.Visibility = wifiRecovery.ShowDriverHelp ? Visibility.Visible : Visibility.Collapsed;
+        RecoveryButton.Content = wifiRecovery.ShowDriverHelp ? UiText.Retry : UiText.RestoreWifi;
+        RecoveryTitle.Text = UiText.WifiRecoveryTitle;
+        RecoveryStatus.Text = wifiRecovery.Message.Length != 0 ? wifiRecovery.Message : UiText.WifiRecoveryNotice;
+        RecoveryStatusLine.IsBusy = manualRestoring;
+        var blocking = showOverlay || manualRestoring;
+        UpdateTaskbar(blocking);
+        TransferTabs.IsChromeEnabled = !blocking;
     }
 
     private void DismissRecovery(object sender, RoutedEventArgs e)
     {
-        if (!CanResolveRecovery()) return;
-        if (Native.DD_Command(session, TransferMode.Send, BridgeCommand.DismissRecovery, recoveryRequest, -1) != 1)
-        {
-            recoveryMessage = "この案内を閉じられませんでした。もう一度お試しください。";
-        }
-        else
-        {
-            recoveryRequest = Native.Text(session, TransferMode.Send, TextField.RecoveryRequestPath);
-            recoveryMessage = "";
-            RecoveryDriverHelp.Visibility = Visibility.Collapsed;
-        }
-        UpdateRecoveryNotice();
+        if (wifiRecovery.Dismiss(session, invoking)) UpdateRecoveryNotice();
     }
 
-    private async void RestoreWifi(object sender, RoutedEventArgs e)
-    {
-        if (!CanResolveRecovery()) return;
-        var request = recoveryRequest;
-        var runtime = Native.Text(session, TransferMode.Send, TextField.RuntimePath);
-        RecoveryDriverHelp.Visibility = Visibility.Collapsed;
-        if (runtime.Length == 0)
-        {
-            recoveryMessage = "Wi-Fiの復旧を開始できませんでした。配布ファイルをすべて展開し直してください。";
-            UpdateRecoveryNotice();
-            return;
-        }
+    private async void RestoreWifi(object sender, RoutedEventArgs e) =>
+        await wifiRecovery.RestoreAsync(session, invoking, UpdateRecoveryNotice, Refresh);
+    private async void ChooseSendFile(object sender, RoutedEventArgs e) => await PickSendFiles(append: false);
+    private async void AddSendFiles(object sender, RoutedEventArgs e) => await PickSendFiles(append: true);
 
-        recoveringWifi = true;
-        recoveryMessage = "Wi-Fiを元の状態に戻しています。";
-        UpdateRecoveryNotice();
-        var failed = Native.Text(session, TransferMode.Send, TextField.RecoveryFailureMessage);
+    private async Task PickSendFiles(bool append)
+    {
+        if (pickingSendFiles || !Send.CanChoose) return;
+        pickingSendFiles = true;
         try
         {
-            var start = new ProcessStartInfo(runtime) { UseShellExecute = true, Verb = "runas" };
-            start.ArgumentList.Add("--recover");
-            start.ArgumentList.Add(request);
-            using var process = Process.Start(start);
-            if (process is null) { recoveryMessage = failed; return; }
-            await process.WaitForExitAsync();
-            var exitCode = process.ExitCode;
-            if (exitCode != 0)
-            {
-                Native.DD_Command(session, TransferMode.Send, BridgeCommand.RecordRecoveryFailure, request, exitCode);
-                recoveryRequest = Native.Text(session, TransferMode.Send, TextField.RecoveryRequestPath);
-                if (recoveryRequest != request)
-                {
-                    recoveryMessage = "";
-                    return;
-                }
-                recoveryMessage = Native.Text(session, TransferMode.Send, TextField.RecoveryFailureMessage, exitCode);
-                RecoveryDriverHelp.Visibility = Native.DD_Value(session, TransferMode.Send,
-                    ValueKind.ShowRecoveryDriverHelp, exitCode) == 1 ? Visibility.Visible : Visibility.Collapsed;
-                return;
-            }
-
-            Native.DD_Command(session, TransferMode.Send, BridgeCommand.RecordRecoveryCompleted, request, -1);
-            recoveryRequest = Native.Text(session, TransferMode.Send, TextField.RecoveryRequestPath);
-            recoveryMessage = recoveryRequest == request
-                ? "Wi-Fiは元に戻りました。接続を確認したら「接続済み」でこの案内を閉じてください。"
-                : "";
+            await SendFilePicker.ShowAsync(new WindowInteropHelper(this).Handle, paths =>
+                Dispatcher.InvokeAsync(() => SetSendFiles(append ? Send.WithAdditionalFiles(paths) : paths)).Task.Unwrap());
         }
-        catch (Win32Exception error) when (error.NativeErrorCode == 1223)
-        {
-            recoveryMessage = "復旧を開始しませんでした。";
-        }
-        catch (Exception error) when (error is Win32Exception or InvalidOperationException)
-        {
-            recoveryMessage = failed;
-        }
-        finally
-        {
-            recoveringWifi = false;
-            nextWifiCheck = 0;
-            Refresh();
-        }
+        finally { pickingSendFiles = false; }
     }
-    private void ChooseSendFile(object sender, RoutedEventArgs e)
+    private async Task SetSendFiles(IEnumerable<string> paths)
     {
-        var dialog = new OpenFileDialog { Multiselect = true, CheckFileExists = true };
-        if (dialog.ShowDialog(this) == true) SetSendFiles(dialog.FileNames);
+        if (session == 0 || invoking || closingPending || wifiRecovery.IsRestoring || !Send.CanChoose) return;
+        var files = paths.ToArray();
+        pendingSendFiles = files;
+        // Update the list before querying the filesystem, including on a slow network share.
+        // Suppress two-way selection callbacks just as during a regular state refresh.
+        refreshing = true;
+        try { Send.Apply(Native.ReadTransferState(session, TransferMode.Send).WithPendingSendFiles(files)); }
+        finally { refreshing = false; }
+        var useEnglish = UiText.Culture.TwoLetterISOLanguageName == "ja" ? 0 : 1;
+        using var selection = await Task.Run(() => Native.DD_PrepareSendFiles(string.Join("\n", files), useEnglish));
+        // A new drop, a different operation or a closed window can supersede this selection.
+        if (!ReferenceEquals(pendingSendFiles, files)) return;
+        pendingSendFiles = null;
+        if (session == 0) return;
+        if (!closingPending && !wifiRecovery.IsRestoring)
+            Native.DD_ApplySendFiles(session, selection);
+        Refresh();
     }
-    private void AddSendFiles(object sender, RoutedEventArgs e)
-    {
-        if (!Send.CanChoose) return;
-        var dialog = new OpenFileDialog { Multiselect = true, CheckFileExists = true };
-        if (dialog.ShowDialog(this) != true) return;
-        // Keep the current order; a file already in the list is not added twice.
-        var files = Send.SendFiles.ToList();
-        foreach (var path in dialog.FileNames)
-            if (!files.Contains(path, StringComparer.OrdinalIgnoreCase)) files.Add(path);
-        SetSendFiles(files);
-    }
-    private void SetSendFiles(IEnumerable<string> paths) => Invoke(TransferMode.Send, BridgeCommand.SelectSendFiles, string.Join("\n", paths));
-    private void RemoveSendFile(object sender, RoutedEventArgs e)
+    private async void RemoveSendFile(object sender, RoutedEventArgs e)
     {
         if (!Send.CanChoose || sender is not FrameworkElement { DataContext: string path }) return;
         var files = Send.SendFiles.ToList();
-        if (files.Remove(path)) SetSendFiles(files);
+        if (files.Remove(path)) await SetSendFiles(files);
     }
     private void ChooseReceiveFolder(object sender, RoutedEventArgs e)
     {
@@ -296,10 +233,10 @@ public partial class MainWindow : Window
         var list = (ListBox)sender;
         if (ItemsControl.ContainerFromElement(list, (DependencyObject)e.OriginalSource) is ListBoxItem && Send.CanAct) SendAction(sender, e);
     }
-    private void UpdateTaskbar()
+    private void UpdateTaskbar(bool restoring)
     {
         var measured = Send.HasProgress ? Send : Receive.HasProgress ? Receive : null;
-        Taskbar.ProgressState = recoveringWifi || Send.ShowBusyRing || Receive.ShowBusyRing
+        Taskbar.ProgressState = restoring || Send.ShowBusyRing || Receive.ShowBusyRing
             ? TaskbarItemProgressState.Indeterminate
             : measured is null ? TaskbarItemProgressState.None : TaskbarItemProgressState.Normal;
         Taskbar.ProgressValue = measured?.ProgressValue / 100 ?? 0;
@@ -318,7 +255,10 @@ public partial class MainWindow : Window
     {
         if (!refreshing) Invoke(TransferMode.Receive, BridgeCommand.SelectItem, index: ((ListBox)sender).SelectedIndex);
     }
-    private void SendAction(object sender, RoutedEventArgs e) => Invoke(TransferMode.Send, BridgeCommand.Start);
+    private void SendAction(object sender, RoutedEventArgs e)
+    {
+        if (pendingSendFiles is null) Invoke(TransferMode.Send, BridgeCommand.Start);
+    }
     private void RefreshTargets(object sender, RoutedEventArgs e) => Invoke(TransferMode.Send, BridgeCommand.RefreshTargets);
     private void SendCancel(object sender, RoutedEventArgs e) => Invoke(TransferMode.Send, BridgeCommand.Cancel);
     private void ReceiveAction(object sender, RoutedEventArgs e) => Invoke(TransferMode.Receive, BridgeCommand.Start);
@@ -329,6 +269,7 @@ public partial class MainWindow : Window
         switch (action)
         {
             case "open":
+                settingsWindow?.Close();
                 TransferTabs.SelectedIndex = (int)TransferMode.Receive;
                 if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
                 Activate();
@@ -336,14 +277,13 @@ public partial class MainWindow : Window
             case "accept":
             case "reject":
                 var decision = action == "accept" ? OfferDecision.Accept : OfferDecision.Reject;
-                if (invoking || refreshing || recoveringWifi)
-                {
-                    if (pendingReceiveDecision?.Offer != offer) pendingReceiveDecision = (offer, decision);
-                }
-                else Invoke(TransferMode.Receive, BridgeCommand.RespondToOffer, offer, (int)decision);
+                if (receiveOfferDecision.Submit(offer, decision, invoking || refreshing || wifiRecovery.IsRunning) is { } response)
+                    RespondToOffer(offer, response);
                 break;
         }
     }
+    private void RespondToOffer(string offer, OfferDecision decision) =>
+        Invoke(TransferMode.Receive, BridgeCommand.RespondToOffer, offer, (int)decision);
     private void OpenFile(object sender, RoutedEventArgs e) => Invoke(TransferMode.Receive, BridgeCommand.OpenFile);
     private void ShowInFolder(object sender, RoutedEventArgs e) => Invoke(TransferMode.Receive, BridgeCommand.ShowInFolder);
     private void SavedFileDoubleClick(object sender, MouseButtonEventArgs e)
@@ -355,40 +295,44 @@ public partial class MainWindow : Window
         e.Data.GetData(DataFormats.FileDrop) is string[] { Length: > 0 } paths ? paths : null;
     private void FileDragOver(object sender, DragEventArgs e)
     {
-        e.Effects = !recoveringWifi && Send.CanChoose && DroppedFiles(e) is not null ? DragDropEffects.Copy : DragDropEffects.None;
+        e.Effects = !wifiRecovery.IsRestoring && !closingPending && Send.CanChoose && DroppedFiles(e) is not null ? DragDropEffects.Copy : DragDropEffects.None;
         e.Handled = true;
     }
-    private void FileDrop(object sender, DragEventArgs e)
+    private async void FileDrop(object sender, DragEventArgs e)
     {
         e.Handled = true;
-        if (recoveringWifi || !Send.CanChoose || DroppedFiles(e) is not { } paths) return;
+        if (wifiRecovery.IsRestoring || closingPending || !Send.CanChoose || DroppedFiles(e) is not { } paths) return;
         TransferTabs.SelectedIndex = (int)TransferMode.Send;
-        SetSendFiles(paths);
+        await SetSendFiles(Send.WithAdditionalFiles(paths));
     }
     private void OpenFolder(object sender, RoutedEventArgs e) => Invoke(TransferMode.Receive, BridgeCommand.OpenFolder);
     private void OpenSettings(object sender, RoutedEventArgs e)
     {
-        if (session == 0) return;
-        new SettingsWindow(session) { Owner = this }.ShowDialog();
+        if (session == 0 || settingsWindow is not null) return;
+        settingsWindow = new SettingsWindow(session) { Owner = this };
+        try { settingsWindow.ShowDialog(); }
+        finally { settingsWindow = null; }
         Refresh();
     }
     private void WindowClosing(object? sender, CancelEventArgs e)
     {
-        if (recoveringWifi) { e.Cancel = true; return; }
+        if (wifiRecovery.IsRunning) { e.Cancel = true; return; }
         placementOnClose = WindowPlacement.Capture(this);
         if (session == 0 || allowClose) return;
         if (!closeConfirmed && Native.DD_Value(session, TransferMode.Send, ValueKind.ConfirmClose) == 1)
         {
-            var answer = MessageBox.Show(this, "進行中の送受信を中止して閉じますか？\n中止後、Wi-Fi接続を元に戻してから閉じます。",
+            var answer = MessageBox.Show(this, UiText.ConfirmStopAndClose,
                 "Drop Porter", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
             if (answer != MessageBoxResult.Yes) { e.Cancel = true; return; }
             closeConfirmed = true;
         }
         e.Cancel = Native.DD_Command(session, TransferMode.Send, BridgeCommand.RequestClose, null, -1) != 1;
+        if (e.Cancel) closingPending = true;
         Refresh();
     }
     private void WindowClosed(object? sender, EventArgs e)
     {
+        pendingSendFiles = null;
         WindowPlacement.Save(placementOnClose);
         timer.Stop();
         receiveNotifications.Dispose();

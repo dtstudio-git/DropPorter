@@ -206,23 +206,20 @@ Adapter WaitForAdapter(const Adapter& expected, bool portCycled)
 
 void RestoreDisconnectedWifi(WifiRadio& radio, bool watchAutoConnect)
 {
-    // After a PnP restart WLAN can report disconnected before AutoConfig starts
-    // associating. Let that initial attempt settle, then disconnect it.
-    constexpr ULONGLONG quietMs = 5000;
-    const auto deadline = GetTickCount64() + 20000;
-    std::optional<ULONGLONG> disconnectedSince;
+    // WLAN may appear disconnected before AutoConfig's first connection attempt.
+    // Allow that initial window once. A late transition still has the rest of the
+    // deadline to reach the saved disconnected state.
+    const auto started = GetTickCount64();
+    const auto earliestConfirmation = started + (watchAutoConnect ? 5000 : 0);
+    const auto deadline = started + 20000;
     do {
         const auto state = radio.InterfaceState();
-        if (state == wlan_interface_state_disconnected) {
-            const auto now = GetTickCount64();
-            if (!disconnectedSince) disconnectedSince = now;
-            if (!watchAutoConnect || now - *disconnectedSince >= quietMs) return;
-        } else {
-            disconnectedSince.reset();
-            if (state == wlan_interface_state_connected) radio.Disconnect();
-        }
+        if (state == wlan_interface_state_disconnected && GetTickCount64() >= earliestConfirmation)
+            return;
+        if (state == wlan_interface_state_connected) radio.Disconnect();
         Sleep(200);
     } while (GetTickCount64() < deadline);
+    if (radio.InterfaceState() == wlan_interface_state_disconnected) return;
     throw std::runtime_error("wifi_disconnection_did_not_settle");
 }
 

@@ -15,140 +15,208 @@
                    ContentTemplate="{StaticResource SendTargetDetails}" />
         </Grid.ToolTip>
         <TextBlock Text="{Binding Name}" Style="{StaticResource FieldValue}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
-        <TextBlock Grid.Column="1" Text="{Binding Suffix}" Style="{StaticResource FieldSecondary}" Margin="{StaticResource ActionGap}" TextWrapping="NoWrap" />
+        <TextBlock Grid.Column="1" Text="{Binding Suffix}" Style="{StaticResource CaptionText}" VerticalAlignment="Center" Margin="{StaticResource ActionGap}" TextWrapping="NoWrap" />
       </Grid>
     </DataTemplate>
   </Window.Resources>
   <Window.TaskbarItemInfo><TaskbarItemInfo x:Name="Taskbar" /></Window.TaskbarItemInfo>
+  <Grid>
   <local:TransferTabControl x:Name="TransferTabs">
     <local:TransferTabControl.HeaderContent>
-      <Button Content="&#xE713;" Style="{StaticResource ChromeIconButton}" ToolTip="設定" AutomationProperties.Name="設定" Click="OpenSettings" />
+      <Button Content="&#xE713;" Style="{StaticResource ChromeIconButton}" ToolTip="{x:Static local:UiText.Settings}" AutomationProperties.Name="{x:Static local:UiText.Settings}" Click="OpenSettings" />
     </local:TransferTabControl.HeaderContent>
     <local:TransferTabControl.RecoveryContent>
-      <Border x:Name="RecoveryNotice" Style="{StaticResource RecoveryBanner}" Visibility="Collapsed" AutomationProperties.Name="Wi-Fiの復旧">
+      <Border x:Name="RecoveryNotice" Style="{StaticResource RecoveryBanner}" Visibility="Collapsed" AutomationProperties.Name="{x:Static local:UiText.WifiRecoveryTitle}">
         <Grid>
           <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
           <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
           <TextBlock Text="&#xE701;" Style="{StaticResource RecoveryBannerIcon}" />
           <StackPanel Grid.Column="1" VerticalAlignment="Center">
-            <TextBlock Text="Wi-Fiの復旧" Style="{StaticResource RecoveryBannerHeading}" />
+            <TextBlock x:Name="RecoveryTitle" Text="{x:Static local:UiText.WifiRecoveryTitle}" Style="{StaticResource RecoveryBannerHeading}" />
             <local:StatusLine x:Name="RecoveryStatusLine">
               <TextBlock x:Name="RecoveryStatus" Style="{StaticResource FieldSecondary}" AutomationProperties.LiveSetting="Polite" />
             </local:StatusLine>
           </StackPanel>
           <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-            <Button x:Name="RecoveryButton" Content="Wi-Fiを元に戻す" Click="RestoreWifi" Style="{StaticResource Primary}" />
-            <Button x:Name="DismissRecoveryButton" Content="接続済み" AutomationProperties.Name="Wi-Fiの接続を確認しました" Click="DismissRecovery" Style="{StaticResource RecoveryDismissAction}" />
+            <Button x:Name="RecoveryButton" Content="{x:Static local:UiText.RestoreWifi}" Click="RestoreWifi" Style="{StaticResource Primary}" />
+            <Button x:Name="DismissRecoveryButton" Content="{x:Static local:UiText.Later}" AutomationProperties.Name="{x:Static local:UiText.RestoreWifiLater}" Click="DismissRecovery" Style="{StaticResource RecoveryDismissAction}" />
           </StackPanel>
           <Control x:Name="RecoveryDriverHelp" Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" Template="{StaticResource DriverRollbackHelp}" Visibility="Collapsed" />
         </Grid>
       </Border>
     </local:TransferTabControl.RecoveryContent>
-      <TabItem Header="送信"><Grid>
+    <TabItem Header="{x:Static local:UiText.SendTab}">
+      <Grid>
         <Grid.RowDefinitions><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
-        <Border Style="{StaticResource ScrollableCard}" Margin="{StaticResource SectionGap}"><ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><StackPanel Style="{StaticResource CardContent}">
-        <TextBlock Text="ファイル" Style="{StaticResource Label}" />
-        <Border Style="{StaticResource ValueField}" AutomationProperties.Name="送信するファイル"><Grid>
-          <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-          <TextBlock Text="&#xE8A5;" Style="{StaticResource FieldIcon}" AutomationProperties.Name="ファイル" />
-          <StackPanel Grid.Column="1" VerticalAlignment="Center">
-          <StackPanel Visibility="{Binding Send.HasFile, Converter={StaticResource Visible}}">
-            <TextBlock Text="{Binding Send.SendFileCount, StringFormat={}{0}件}" Style="{StaticResource FieldValue}" />
-            <TextBlock Text="{Binding Send.SendSelectionSize}" Style="{StaticResource CaptionText}" />
-          </StackPanel>
-          <TextBlock Text="ファイルを選ぶか、ここへドラッグしてください。" Style="{StaticResource FieldSecondary}" Visibility="{Binding Send.HasNoFile, Converter={StaticResource Visible}}" />
-          </StackPanel>
-          <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-            <Button Content="追加" AutomationProperties.Name="送信するファイルを追加" IsEnabled="{Binding Send.CanChoose}" Visibility="{Binding Send.HasFile, Converter={StaticResource Visible}}" Click="AddSendFiles" />
-            <Button Content="{Binding Send.FilePickLabel}" AutomationProperties.Name="送信するファイルを選ぶ" IsEnabled="{Binding Send.CanChoose}" Click="ChooseSendFile" />
-          </StackPanel>
-        </Grid></Border>
-        <ListBox Style="{StaticResource FileList}" ItemsSource="{Binding Send.SendFiles}" Visibility="{Binding Send.HasFile, Converter={StaticResource Visible}}" AutomationProperties.Name="送信するファイル一覧">
-          <ListBox.ItemTemplate><DataTemplate><DockPanel ToolTip="{Binding}">
-            <Button DockPanel.Dock="Right" Content="外す" AutomationProperties.Name="このファイルを外す" IsEnabled="{Binding DataContext.Send.CanChoose, RelativeSource={RelativeSource AncestorType=ListBox}}" Click="RemoveSendFile" />
-            <local:FileThumbnail DockPanel.Dock="Left" Path="{Binding}" Style="{StaticResource FileThumbnail}" />
-            <StackPanel VerticalAlignment="Center">
-              <TextBlock Text="{Binding Converter={StaticResource PathPart}, ConverterParameter=Name}" Style="{StaticResource FieldValue}" />
-              <TextBlock Text="{Binding Converter={StaticResource PathPart}, ConverterParameter=Folder}" Style="{StaticResource FieldSecondary}" />
+        <ScrollViewer Style="{StaticResource PageScroll}">
+          <StackPanel Style="{StaticResource PageContent}">
+            <TextBlock Text="{x:Static local:UiText.Files}" Style="{StaticResource Label}" />
+            <Border Style="{StaticResource DropZone}" Visibility="{Binding Send.HasNoFile, Converter={StaticResource Visible}}" AutomationProperties.Name="{x:Static local:UiText.SendFiles}">
+              <Grid>
+                <Rectangle Style="{StaticResource DropZoneOutline}" />
+                <StackPanel Style="{StaticResource DropZoneContent}">
+                  <TextBlock Text="&#xE8A5;" Style="{StaticResource DropZoneIcon}" AutomationProperties.Name="{x:Static local:UiText.Files}" />
+                  <TextBlock Text="{x:Static local:UiText.DropFilesHint}" Style="{StaticResource DropZoneHintText}" />
+                  <Button Content="{Binding Send.FilePickLabel}" Style="{StaticResource DropZoneAction}" AutomationProperties.Name="{Binding Send.FilePickAccessibleName}" IsEnabled="{Binding Send.CanChoose}" Click="ChooseSendFile" />
+                </StackPanel>
+              </Grid>
+            </Border>
+            <Border Style="{StaticResource SectionListCard}" Visibility="{Binding Send.HasFile, Converter={StaticResource Visible}}" AutomationProperties.Name="{x:Static local:UiText.SendFiles}">
+              <StackPanel>
+                <Border Style="{StaticResource CardHeaderBar}">
+                  <Grid>
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                    <TextBlock Text="&#xE8A5;" Style="{StaticResource FieldIcon}" AutomationProperties.Name="{x:Static local:UiText.Files}" />
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                      <TextBlock Text="{Binding Send.SendFileCountText}" Style="{StaticResource FieldValueStrong}" />
+                      <TextBlock Text="{Binding Send.SendSelectionSize}" Style="{StaticResource CaptionText}" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                      <Button Content="{x:Static local:UiText.AddFiles}" Style="{StaticResource HeaderActionButton}" AutomationProperties.Name="{x:Static local:UiText.AddSendFiles}" IsEnabled="{Binding Send.CanChoose}" Click="AddSendFiles" />
+                      <Button Content="{Binding Send.FilePickLabel}" Style="{StaticResource HeaderActionButton}" AutomationProperties.Name="{Binding Send.FilePickAccessibleName}" IsEnabled="{Binding Send.CanChoose}" Click="ChooseSendFile" />
+                    </StackPanel>
+                  </Grid>
+                </Border>
+                <ListBox Style="{StaticResource EmbeddedFileList}" ItemsSource="{Binding Send.SendFiles}" AutomationProperties.Name="{x:Static local:UiText.SendFileList}">
+                  <ListBox.ItemTemplate>
+                    <DataTemplate>
+                      <DockPanel ToolTip="{Binding}">
+                        <Button DockPanel.Dock="Right" Content="{x:Static local:UiText.RemoveFile}" Style="{StaticResource SubtleButton}" AutomationProperties.Name="{x:Static local:UiText.RemoveThisFile}" IsEnabled="{Binding DataContext.Send.CanChoose, RelativeSource={RelativeSource AncestorType=ListBox}}" Click="RemoveSendFile" />
+                        <local:FileThumbnail DockPanel.Dock="Left" Path="{Binding}" Style="{StaticResource FileThumbnail}" />
+                        <StackPanel VerticalAlignment="Center">
+                          <TextBlock Text="{Binding Converter={StaticResource PathPart}, ConverterParameter=Name}" Style="{StaticResource FileRowName}" />
+                          <TextBlock Text="{Binding Converter={StaticResource PathPart}, ConverterParameter=Folder}" Style="{StaticResource FileRowFolder}" />
+                        </StackPanel>
+                      </DockPanel>
+                    </DataTemplate>
+                  </ListBox.ItemTemplate>
+                </ListBox>
+              </StackPanel>
+            </Border>
+            <StackPanel Visibility="{Binding Send.ShowTargetSection, Converter={StaticResource Visible}}">
+              <DockPanel Style="{StaticResource SectionHeaderRow}">
+                <Button DockPanel.Dock="Right" Content="{x:Static local:UiText.Refresh}" Style="{StaticResource HeaderActionButton}" AutomationProperties.Name="{x:Static local:UiText.RefreshDestinations}" Click="RefreshTargets" Visibility="{Binding Send.CanRefreshTargets, Converter={StaticResource Visible}}" />
+                <TextBlock Text="{x:Static local:UiText.Destination}" Style="{StaticResource SectionHeaderLabel}" />
+              </DockPanel>
+              <Border Style="{StaticResource ValueField}" Visibility="{Binding Send.ShowTargetSummary, Converter={StaticResource Visible}}">
+                <ContentControl Content="{Binding Send.SelectedTarget}" ContentTemplate="{StaticResource SendTarget}" HorizontalContentAlignment="Stretch" />
+              </Border>
+              <ListBox Style="{StaticResource SectionListBox}" ItemsSource="{Binding Send.Targets}" ItemTemplate="{StaticResource SendTarget}" ItemContainerStyle="{StaticResource SendTargetRow}" SelectedIndex="{Binding Send.Selected, Mode=TwoWay}" IsEnabled="{Binding Send.CanSelect}" AutomationProperties.Name="{x:Static local:UiText.Destination}" SelectionChanged="TargetChanged" MouseDoubleClick="TargetDoubleClick" Visibility="{Binding Send.ShowItems, Converter={StaticResource Visible}}" />
             </StackPanel>
-          </DockPanel></DataTemplate></ListBox.ItemTemplate>
-        </ListBox>
-        <StackPanel Visibility="{Binding Send.ShowTargetSection, Converter={StaticResource Visible}}">
-        <DockPanel>
-          <Button DockPanel.Dock="Right" Content="再読み込み" AutomationProperties.Name="送信先を再読み込み" Click="RefreshTargets" Visibility="{Binding Send.CanRefreshTargets, Converter={StaticResource Visible}}" />
-          <TextBlock Text="送信先" Style="{StaticResource Label}" VerticalAlignment="Center" />
-        </DockPanel>
-        <Border Style="{StaticResource ValueField}" Visibility="{Binding Send.ShowTargetSummary, Converter={StaticResource Visible}}">
-          <ContentControl Content="{Binding Send.SelectedTarget}" ContentTemplate="{StaticResource SendTarget}" HorizontalContentAlignment="Stretch" />
+            <ContentControl Content="{Binding Send}" ContentTemplate="{StaticResource TransferProgress}" />
+            <Border Style="{StaticResource ValueField}" Visibility="{Binding Send.ShowDetails, Converter={StaticResource Visible}}" AutomationProperties.Name="{x:Static local:UiText.SendDetails}"><TextBlock Text="{Binding Send.Details}" Style="{StaticResource FieldValue}" /></Border>
+            <ContentControl Content="{Binding Send}" ContentTemplate="{StaticResource TransferResult}" />
+            <ContentControl Content="{Binding Send}" ContentTemplate="{StaticResource SearchHelp}" Visibility="{Binding Send.ShowSearchHelp, Converter={StaticResource Visible}}" />
+          </StackPanel>
+        </ScrollViewer>
+        <Border Grid.Row="1" Style="{StaticResource ActionFooter}">
+          <Grid>
+            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+            <local:StatusLine IsBusy="{Binding Send.ShowBusyRing}">
+              <TextBlock Text="{Binding Send.SendFooterText}" Style="{StaticResource FooterNote}" />
+            </local:StatusLine>
+            <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right">
+              <Button Style="{StaticResource Primary}" MaxWidth="{StaticResource SendActionMaxWidth}" IsDefault="True" IsEnabled="{Binding Send.CanAct}" Click="SendAction"
+                      AutomationProperties.Name="{Binding Send.SendActionLabel}" ToolTip="{Binding Send.SendActionLabel}">
+                <TextBlock Text="{Binding Send.SendActionLabel}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
+              </Button>
+              <Button Content="{Binding Send.Cancel}" IsEnabled="{Binding Send.CanCancel}" Visibility="{Binding Send.ShowCancel, Converter={StaticResource Visible}}" Click="SendCancel" />
+            </StackPanel>
+          </Grid>
         </Border>
-        <ListBox ItemsSource="{Binding Send.Targets}" ItemTemplate="{StaticResource SendTarget}" ItemContainerStyle="{StaticResource SendTargetRow}" ScrollViewer.HorizontalScrollBarVisibility="Disabled" SelectedIndex="{Binding Send.Selected, Mode=TwoWay}" IsEnabled="{Binding Send.CanSelect}" AutomationProperties.Name="送信先" SelectionChanged="TargetChanged" MouseDoubleClick="TargetDoubleClick" Visibility="{Binding Send.ShowItems, Converter={StaticResource Visible}}" />
-        </StackPanel>
-        <ContentControl Content="{Binding Send}" ContentTemplate="{StaticResource TransferProgress}" />
-        <Border Style="{StaticResource ValueField}" Visibility="{Binding Send.ShowDetails, Converter={StaticResource Visible}}" AutomationProperties.Name="送信の詳細"><TextBlock Text="{Binding Send.Details}" Style="{StaticResource FieldValue}" /></Border>
-        <ContentControl Content="{Binding Send}" ContentTemplate="{StaticResource TransferResult}" />
-        <ContentControl Content="{Binding Send}" ContentTemplate="{StaticResource SearchHelp}" Visibility="{Binding Send.ShowSearchHelp, Converter={StaticResource Visible}}" />
-      </StackPanel></ScrollViewer></Border>
-      <Border Grid.Row="1" Style="{StaticResource ActionFooter}"><Grid>
-        <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-        <local:StatusLine IsBusy="{Binding Send.ShowBusyRing}">
-          <TextBlock Text="{Binding Send.SendFooterText}" Style="{StaticResource FooterNote}" />
-        </local:StatusLine>
-        <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right"><Button Content="{Binding Send.Action}" Style="{StaticResource Primary}" IsDefault="True" IsEnabled="{Binding Send.CanAct}" Click="SendAction" /><Button Content="{Binding Send.Cancel}" IsEnabled="{Binding Send.CanCancel}" Visibility="{Binding Send.ShowCancel, Converter={StaticResource Visible}}" Click="SendCancel" /></StackPanel>
-      </Grid></Border></Grid></TabItem>
-      <TabItem Header="受信"><Grid>
+      </Grid>
+    </TabItem>
+    <TabItem Header="{x:Static local:UiText.ReceiveTab}">
+      <Grid>
         <Grid.RowDefinitions><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
-        <Border Style="{StaticResource ScrollableCard}" Margin="{StaticResource SectionGap}"><ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><StackPanel Style="{StaticResource CardContent}">
-        <TextBlock Text="保存先" Style="{StaticResource Label}" />
-        <Border Style="{StaticResource ValueField}" AutomationProperties.Name="保存先"><Grid>
-          <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-          <TextBlock Text="&#xE8B7;" Style="{StaticResource FieldIcon}" AutomationProperties.Name="フォルダー" />
-          <TextBlock Grid.Column="1" Text="{Binding Receive.FilePath}" Style="{StaticResource FieldValue}" VerticalAlignment="Center" />
-          <StackPanel Grid.Column="2" Orientation="Horizontal"><Button Content="変更" AutomationProperties.Name="保存先を変更" IsEnabled="{Binding Receive.CanChoose}" Click="ChooseReceiveFolder" /><Button Content="開く" AutomationProperties.Name="保存先を開く" IsEnabled="{Binding Receive.CanOpenFolder}" Click="OpenFolder" /></StackPanel>
-        </Grid></Border>
-        <StackPanel Visibility="{Binding Receive.HasPeer, Converter={StaticResource Visible}}">
-          <TextBlock Text="送信者" Style="{StaticResource Label}" /><TextBlock Text="{Binding Receive.Peer}" Style="{StaticResource BodyText}" />
-        </StackPanel>
-        <Border Style="{StaticResource AttentionCard}" Visibility="{Binding Receive.IsIncoming, Converter={StaticResource Visible}}" AutomationProperties.Name="受信の確認"><Grid>
-          <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-          <StackPanel Margin="{StaticResource OfferPreviewGap}" Visibility="{Binding Receive.HasOfferPreview, Converter={StaticResource Visible}}">
-            <TextBlock Text="プレビュー" Style="{StaticResource Label}" />
-            <Image Source="{Binding Receive.OfferPreview}" Style="{StaticResource OfferPreview}" AutomationProperties.Name="受信依頼のプレビュー" />
-          </StackPanel>
-          <StackPanel Grid.Column="1">
-            <StackPanel Margin="{StaticResource SectionGap}">
-              <TextBlock Text="{Binding Receive.OfferFileCount, StringFormat={}{0}件}" Style="{StaticResource FieldValue}" />
-              <TextBlock Text="{Binding Receive.OfferSize}" Style="{StaticResource CaptionText}" />
+        <ScrollViewer Style="{StaticResource PageScroll}">
+          <StackPanel Style="{StaticResource PageContent}">
+            <TextBlock Text="{x:Static local:UiText.SaveLocation}" Style="{StaticResource Label}" />
+            <Border Style="{StaticResource ValueField}" AutomationProperties.Name="{x:Static local:UiText.SaveLocation}">
+              <Grid>
+                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                <TextBlock Text="&#xE8B7;" Style="{StaticResource FieldIcon}" AutomationProperties.Name="{x:Static local:UiText.Folder}" />
+                <TextBlock Grid.Column="1" Text="{Binding Receive.FilePath}" Style="{StaticResource FieldValue}" VerticalAlignment="Center" />
+                <StackPanel Grid.Column="2" Orientation="Horizontal">
+                  <Button Content="{x:Static local:UiText.Change}" Style="{StaticResource HeaderActionButton}" AutomationProperties.Name="{x:Static local:UiText.ChangeSaveLocation}" IsEnabled="{Binding Receive.CanChoose}" Click="ChooseReceiveFolder" />
+                  <Button Content="{x:Static local:UiText.Open}" Style="{StaticResource HeaderActionButton}" AutomationProperties.Name="{x:Static local:UiText.OpenSaveLocation}" IsEnabled="{Binding Receive.CanOpenFolder}" Click="OpenFolder" />
+                </StackPanel>
+              </Grid>
+            </Border>
+            <StackPanel Visibility="{Binding Receive.HasPeer, Converter={StaticResource Visible}}" Margin="{StaticResource SectionGap}">
+              <TextBlock Text="{x:Static local:UiText.Sender}" Style="{StaticResource Label}" />
+              <TextBlock Text="{Binding Receive.Peer}" Style="{StaticResource FieldValueStrong}" />
             </StackPanel>
-            <TextBlock Text="ファイル" Style="{StaticResource Label}" /><ScrollViewer Style="{StaticResource OfferDetails}"><TextBlock Text="{Binding Receive.Details}" Style="{StaticResource FieldValue}" /></ScrollViewer>
-          </StackPanel>
-        </Grid></Border>
-        <StackPanel Visibility="{Binding Receive.ShowRegular, Converter={StaticResource Visible}}">
-          <ContentControl Content="{Binding Receive}" ContentTemplate="{StaticResource TransferProgress}" />
-          <Border Style="{StaticResource ValueField}" Visibility="{Binding Receive.ShowDetails, Converter={StaticResource Visible}}" AutomationProperties.Name="受信の詳細"><TextBlock Text="{Binding Receive.Details}" Style="{StaticResource FieldValue}" /></Border>
-          <ContentControl Content="{Binding Receive}" ContentTemplate="{StaticResource TransferResult}" />
-        </StackPanel>
-        <StackPanel Visibility="{Binding Receive.HasSavedFiles, Converter={StaticResource Visible}}">
-        <TextBlock Text="保存したファイル" Style="{StaticResource Label}" />
-        <ListBox Style="{StaticResource FileList}" ItemsSource="{Binding Receive.Items}" SelectedIndex="{Binding Receive.Selected, Mode=TwoWay}" SelectionChanged="SavedFileChanged" MouseDoubleClick="SavedFileDoubleClick" AutomationProperties.Name="保存したファイル">
-          <ListBox.ItemTemplate><DataTemplate><DockPanel ToolTip="{Binding}">
-            <local:FileThumbnail DockPanel.Dock="Left" Path="{Binding}" Style="{StaticResource FileThumbnail}" />
-            <StackPanel VerticalAlignment="Center">
-              <TextBlock Text="{Binding Converter={StaticResource PathPart}, ConverterParameter=Name}" Style="{StaticResource FieldValue}" />
-              <TextBlock Text="{Binding Converter={StaticResource PathPart}, ConverterParameter=Folder}" Style="{StaticResource FieldSecondary}" />
+            <Border Style="{StaticResource AttentionCard}" Visibility="{Binding Receive.IsIncoming, Converter={StaticResource Visible}}" AutomationProperties.Name="{x:Static local:UiText.ReceiveConfirmation}">
+              <Grid>
+                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                <Border Style="{StaticResource AccentBar}" />
+                <Grid Grid.Column="1" Style="{StaticResource AttentionCardBody}">
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                  <Border Style="{StaticResource OfferPreviewFrame}" Visibility="{Binding Receive.HasOfferPreview, Converter={StaticResource Visible}}">
+                    <Image Source="{Binding Receive.OfferPreview}" Style="{StaticResource OfferPreview}" AutomationProperties.Name="{x:Static local:UiText.OfferPreview}" />
+                  </Border>
+                  <StackPanel Grid.Column="1">
+                    <StackPanel Margin="{StaticResource SectionGap}">
+                      <TextBlock Text="{Binding Receive.OfferFileCountText}" Style="{StaticResource FieldValueStrong}" />
+                      <TextBlock Text="{Binding Receive.OfferSize}" Style="{StaticResource CaptionText}" />
+                    </StackPanel>
+                    <TextBlock Text="{x:Static local:UiText.Files}" Style="{StaticResource Label}" />
+                    <ScrollViewer Style="{StaticResource OfferDetails}"><TextBlock Text="{Binding Receive.Details}" Style="{StaticResource FieldValue}" /></ScrollViewer>
+                  </StackPanel>
+                </Grid>
+              </Grid>
+            </Border>
+            <StackPanel Visibility="{Binding Receive.ShowRegular, Converter={StaticResource Visible}}">
+              <ContentControl Content="{Binding Receive}" ContentTemplate="{StaticResource TransferProgress}" />
+              <Border Style="{StaticResource ValueField}" Visibility="{Binding Receive.ShowDetails, Converter={StaticResource Visible}}" AutomationProperties.Name="{x:Static local:UiText.ReceiveDetails}"><TextBlock Text="{Binding Receive.Details}" Style="{StaticResource FieldValue}" /></Border>
+              <ContentControl Content="{Binding Receive}" ContentTemplate="{StaticResource TransferResult}" />
             </StackPanel>
-          </DockPanel></DataTemplate></ListBox.ItemTemplate>
-        </ListBox>
-        </StackPanel>
-      </StackPanel></ScrollViewer></Border>
-      <Border Grid.Row="1" Style="{StaticResource ActionFooter}"><Grid>
-        <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
-        <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-        <StackPanel Grid.ColumnSpan="2" Orientation="Horizontal" HorizontalAlignment="Right" Margin="{StaticResource SectionGap}" Visibility="{Binding Receive.HasSavedActions, Converter={StaticResource Visible}}"><Button Content="フォルダーで表示" Click="ShowInFolder" /><Button Content="ファイルを開く" Style="{StaticResource Primary}" IsEnabled="{Binding Receive.CanOpenFile}" Click="OpenFile" /></StackPanel>
-        <local:StatusLine Grid.Row="1" IsBusy="{Binding Receive.ShowBusyRing}" Visibility="{Binding Receive.ShowReceiveStatus, Converter={StaticResource Visible}}">
-          <TextBlock Text="{Binding Receive.Status}" Style="{StaticResource FooterNote}" />
-        </local:StatusLine>
-        <StackPanel Grid.Row="1" Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right"><Button Content="{Binding Receive.Action}" Style="{Binding Receive.EmphasizeReceive, Converter={StaticResource ActionStyle}}" IsDefault="{Binding Receive.DefaultReceiveAction}" IsEnabled="{Binding Receive.CanAct}" Click="ReceiveAction" /><Button Content="{Binding Receive.Cancel}" IsEnabled="{Binding Receive.CanCancel}" Visibility="{Binding Receive.ShowCancel, Converter={StaticResource Visible}}" Click="ReceiveCancel" /></StackPanel>
-      </Grid></Border>
-      </Grid></TabItem>
+            <StackPanel Visibility="{Binding Receive.HasSavedFiles, Converter={StaticResource Visible}}">
+              <DockPanel Style="{StaticResource SectionHeaderRow}">
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Visibility="{Binding Receive.HasSavedActions, Converter={StaticResource Visible}}">
+                  <Button Content="{x:Static local:UiText.ShowInFolder}" Style="{StaticResource HeaderActionButton}" Click="ShowInFolder" />
+                  <Button Content="{x:Static local:UiText.OpenFile}" Style="{StaticResource HeaderPrimaryButton}" IsEnabled="{Binding Receive.CanOpenFile}" Click="OpenFile" />
+                </StackPanel>
+                <TextBlock Text="{x:Static local:UiText.SavedFiles}" Style="{StaticResource SectionHeaderLabel}" />
+              </DockPanel>
+              <ListBox Style="{StaticResource FileList}" ItemsSource="{Binding Receive.Items}" SelectedIndex="{Binding Receive.Selected, Mode=TwoWay}" SelectionChanged="SavedFileChanged" MouseDoubleClick="SavedFileDoubleClick" AutomationProperties.Name="{x:Static local:UiText.SavedFiles}">
+                <ListBox.ItemTemplate>
+                  <DataTemplate>
+                    <DockPanel ToolTip="{Binding}">
+                      <local:FileThumbnail DockPanel.Dock="Left" Path="{Binding}" Style="{StaticResource FileThumbnail}" />
+                      <StackPanel VerticalAlignment="Center">
+                        <TextBlock Text="{Binding Converter={StaticResource PathPart}, ConverterParameter=Name}" Style="{StaticResource FileRowName}" />
+                        <TextBlock Text="{Binding Converter={StaticResource PathPart}, ConverterParameter=Folder}" Style="{StaticResource FileRowFolder}" />
+                      </StackPanel>
+                    </DockPanel>
+                  </DataTemplate>
+                </ListBox.ItemTemplate>
+              </ListBox>
+            </StackPanel>
+          </StackPanel>
+        </ScrollViewer>
+        <Border Grid.Row="1" Style="{StaticResource ActionFooter}">
+          <Grid>
+            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+            <local:StatusLine IsBusy="{Binding Receive.ShowBusyRing}" Visibility="{Binding Receive.ShowReceiveStatus, Converter={StaticResource Visible}}">
+              <TextBlock Text="{Binding Receive.Status}" Style="{StaticResource FooterNote}" />
+            </local:StatusLine>
+            <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right">
+              <Button Content="{Binding Receive.Action}" Style="{Binding Receive.EmphasizeReceive, Converter={StaticResource ActionStyle}}" IsDefault="{Binding Receive.DefaultReceiveAction}" IsEnabled="{Binding Receive.CanAct}" Click="ReceiveAction" />
+              <Button Content="{Binding Receive.Cancel}" IsEnabled="{Binding Receive.CanCancel}" Visibility="{Binding Receive.ShowCancel, Converter={StaticResource Visible}}" Click="ReceiveCancel" />
+            </StackPanel>
+          </Grid>
+        </Border>
+      </Grid>
+    </TabItem>
   </local:TransferTabControl>
+  <Border x:Name="BusyOverlay" Style="{StaticResource BusyOverlay}" Visibility="Collapsed">
+    <StackPanel Style="{StaticResource BusyOverlayContent}">
+      <ProgressBar Style="{StaticResource OverlayBusyRing}" AutomationProperties.LabeledBy="{Binding ElementName=BusyOverlayTitle}" />
+      <TextBlock x:Name="BusyOverlayTitle" Style="{StaticResource BusyOverlayHeading}" AutomationProperties.LiveSetting="Polite" />
+      <TextBlock x:Name="BusyOverlayDetail" Style="{StaticResource BusyOverlayDetail}" Visibility="Collapsed" />
+    </StackPanel>
+  </Border>
+  </Grid>
 </Window>

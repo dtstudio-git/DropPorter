@@ -116,6 +116,7 @@ struct Client::Impl {
     CredHandle credential{};
     CtxtHandle context{};
     bool haveCredential=false,haveContext=false,established=false,ended=false,shutting=false;
+    bool certificateRequested=false,retryWithCertificate=false;
     SECURITY_STATUS failure=SEC_E_OK;
     SecPkgContext_StreamSizes sizes{};
     Bytes input,wire,plain;
@@ -174,13 +175,19 @@ struct Client::Impl {
         haveContext=SecIsValidHandle(&context)!=FALSE;
         struct Token {void* p;~Token(){if(p)FreeContextBuffer(p);}} token{out.pvBuffer};
         if(e==SEC_I_INCOMPLETE_CREDENTIALS&&!identity&&!(handshakeFlags&ISC_REQ_USE_SUPPLIED_CREDS)) {
+            certificateRequested=true;
             // Continue with the supplied empty credential. Keep the unread handshake bytes.
             handshakeFlags |= ISC_REQ_USE_SUPPLIED_CREDS;
             return handshake();
         }
         if(out.cbBuffer&&!append(wire,{static_cast<const std::uint8_t*>(out.pvBuffer),out.cbBuffer}))return false;
         if(e==SEC_E_INCOMPLETE_MESSAGE)return true; // Preserve the entire partial record.
-        if(e!=SEC_E_OK&&e!=SEC_I_CONTINUE_NEEDED){fail(e);return false;}
+        if(e!=SEC_E_OK&&e!=SEC_I_CONTINUE_NEEDED){
+            // SEC_E_ILLEGAL_MESSAGE alone also represents malformed TLS input.
+            retryWithCertificate=!identity&&!first&&(e==SEC_I_INCOMPLETE_CREDENTIALS||
+                e==SEC_E_CERT_UNKNOWN||(certificateRequested&&e==SEC_E_ILLEGAL_MESSAGE));
+            fail(e);return false;
+        }
         if(!first&&!keep_extra(in,2))return false;
         if(e==SEC_E_OK) {
             if(!(attributes&ISC_RET_CONFIDENTIALITY)){fail(SEC_E_UNSUPPORTED_FUNCTION);return false;}
@@ -223,6 +230,7 @@ bool Client::healthy()const{return impl_->failure==SEC_E_OK;}
 bool Client::ready()const{return impl_->established&&healthy();}
 bool Client::closed()const{return impl_->ended;}
 std::uint32_t Client::error()const{return static_cast<std::uint32_t>(impl_->failure);}
+bool Client::retry_with_client_certificate()const{return impl_->retryWithCertificate;}
 std::size_t Client::max_message_size()const{return impl_->sizes.cbMaximumMessage;}
 bool Client::feed(std::span<const std::uint8_t> b) {
     if(!healthy()||impl_->ended)return false;
@@ -267,6 +275,7 @@ bool Client::reset_connection() {
     }
     SecInvalidateHandle(&impl_->context);
     impl_->established=impl_->ended=impl_->shutting=false;
+    impl_->certificateRequested=impl_->retryWithCertificate=false;
     impl_->handshakeFlags=impl_->identity?Impl::requestFlags:Impl::requestFlags&~ISC_REQ_USE_SUPPLIED_CREDS;
     impl_->sizes={};impl_->input.clear();
     return impl_->handshake(true);
