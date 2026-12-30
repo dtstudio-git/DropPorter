@@ -5,12 +5,14 @@
   <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
   <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
   <data name="SendTab" xml:space="preserve"><value>Send</value></data>
+  <data name="FindDevices" xml:space="preserve"><value>Find devices</value></data>
   <data name="ReceiveTab" xml:space="preserve"><value>Receive</value></data>
   <data name="Settings" xml:space="preserve"><value>Settings</value></data>
   <data name="Files" xml:space="preserve"><value>Files</value></data>
   <data name="SendFiles" xml:space="preserve"><value>Files to send</value></data>
   <data name="CheckingSize" xml:space="preserve"><value>Checking size…</value></data>
   <data name="DropFilesHint" xml:space="preserve"><value>Choose files or drag them here.</value></data>
+  <data name="DropFileImportError" xml:space="preserve"><value>The dropped items couldn’t be added. Try extracting the files and selecting them again.</value></data>
   <data name="AddFiles" xml:space="preserve"><value>Add</value></data>
   <data name="AddSendFiles" xml:space="preserve"><value>Add files to send</value></data>
   <data name="ChooseFiles" xml:space="preserve"><value>Choose files</value></data>

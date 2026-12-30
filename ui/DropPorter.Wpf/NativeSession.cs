@@ -6,18 +6,24 @@ namespace DropPorter.Wpf;
 internal static class Native
 {
     private const string Library = "DropPorterBridge.dll";
+    private static readonly Lazy<nint> Bridge = new(() =>
+    {
+        // The bridge is staged next to the host, outside the single-file extraction directory.
+        var hostDirectory = Path.GetDirectoryName(Environment.ProcessPath) ?? AppContext.BaseDirectory;
+        return NativeLibrary.Load(Path.Combine(hostDirectory, "runtime", Library));
+    });
+
+    internal static void LoadBridge() => _ = Bridge.Value;
 
     static Native()
     {
         NativeLibrary.SetDllImportResolver(typeof(Native).Assembly, (name, _, _) =>
-        {
-            if (name != Library) return nint.Zero;
-            // The bridge is staged next to the host, outside the single-file extraction directory.
-            var hostDirectory = Path.GetDirectoryName(Environment.ProcessPath) ?? AppContext.BaseDirectory;
-            return NativeLibrary.Load(Path.Combine(hostDirectory, "runtime", Library));
-        });
+            name == Library ? Bridge.Value : nint.Zero);
     }
 
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern void DD_RemoveUnusedRequests();
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] private static extern nint DD_FindPendingWifiRecovery();
+    internal static string FindPendingWifiRecovery() => Marshal.PtrToStringUni(DD_FindPendingWifiRecovery()) ?? "";
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] private static extern nint DD_CreateLocalized(nint owner, int useEnglish);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int DD_Destroy(nint session);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Unicode)] internal static extern int DD_Command(nint session, TransferMode mode, BridgeCommand command, string? path, int index);

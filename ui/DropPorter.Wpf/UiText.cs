@@ -10,12 +10,14 @@ public static class UiText
     internal static CultureInfo Culture => PreviewCulture ?? CultureInfo.CurrentUICulture;
 
     public static string SendTab => Get(nameof(SendTab));
+    internal static string FindDevices => Get(nameof(FindDevices));
     public static string ReceiveTab => Get(nameof(ReceiveTab));
     public static string Settings => Get(nameof(Settings));
     public static string Files => Get(nameof(Files));
     public static string SendFiles => Get(nameof(SendFiles));
     internal static string CheckingSize => Get(nameof(CheckingSize));
     public static string DropFilesHint => Get(nameof(DropFilesHint));
+    internal static string DropFileImportError => Get(nameof(DropFileImportError));
     public static string AddFiles => Get(nameof(AddFiles));
     public static string AddSendFiles => Get(nameof(AddSendFiles));
     public static string ChooseFiles => Get(nameof(ChooseFiles));

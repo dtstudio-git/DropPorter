@@ -7,22 +7,36 @@ namespace DropPorter.Wpf;
 
 internal sealed class ReceiveNotifications(Dispatcher dispatcher, Action<string, string> invoke) : IDisposable
 {
-    private AppNotificationManager? manager;
+    private readonly object registrationLock = new();
+    private volatile AppNotificationManager? manager;
+    private bool disposed;
     private string lastOffer = "";
     private DateTimeOffset expiration;
     private uint notificationId;
 
     public void Register()
     {
-        if (manager is not null) return;
+        lock (registrationLock)
+            if (disposed || manager is not null) return;
         try
         {
+            // Use the SDK's own self-contained initializer, including single-file setup.
+            Microsoft.Windows.Foundation.UndockedRegFreeWinRTCS.AutoInitialize.AccessWindowsAppSDK();
             if (!AppNotificationManager.IsSupported()) return;
             var notifications = AppNotificationManager.Default;
             notifications.NotificationInvoked += OnInvoked;
             try { notifications.Register(); }
             catch { notifications.NotificationInvoked -= OnInvoked; throw; }
-            manager = notifications;
+            // Never hold the lock across Windows calls. Closing can race registration.
+            lock (registrationLock)
+            {
+                if (!disposed)
+                {
+                    manager = notifications;
+                    return;
+                }
+            }
+            Unregister(notifications);
         }
         catch (Exception error)
         {
@@ -86,8 +100,18 @@ internal sealed class ReceiveNotifications(Dispatcher dispatcher, Action<string,
     public void Dispose()
     {
         Clear();
-        if (manager is not { } notifications) return;
-        manager = null;
+        AppNotificationManager? notifications;
+        lock (registrationLock)
+        {
+            disposed = true;
+            notifications = manager;
+            manager = null;
+        }
+        if (notifications is not null) Unregister(notifications);
+    }
+
+    private void Unregister(AppNotificationManager notifications)
+    {
         try
         {
             notifications.NotificationInvoked -= OnInvoked;

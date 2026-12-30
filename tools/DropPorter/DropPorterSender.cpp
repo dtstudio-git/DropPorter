@@ -156,7 +156,10 @@ void SenderController::StartSend() {
         if (!generated) break;
         token = *generated;
         requestDirectory_ = artifacts / request_file::Directory(token);
-        if (CreateDirectoryW(requestDirectory_.c_str(), nullptr)) break;
+        if (CreateDirectoryW(requestDirectory_.c_str(), nullptr)) {
+            requestLock_.reset(session_files::LockRequest(requestDirectory_));
+            break;
+        }
         if (GetLastError() != ERROR_ALREADY_EXISTS) {
             requestDirectory_.clear();
             break;
@@ -200,6 +203,7 @@ void SenderController::StartSend() {
     view_.EnableControl(TransferField::PrimaryAction, FALSE);
     if (!view_.StartPolling()) {
         starting_ = false;
+        requestLock_.reset();
         view_.OperationFinished(Operation::Send, true);
         currentStatus_ = Localize(language_, L"送信を開始できませんでした。Drop Porterを開き直してください。", L"Couldn't start sending. Close and reopen Drop Porter.");
         view_.SetControlText(TransferField::Status, currentStatus_);
@@ -230,6 +234,7 @@ void SenderController::CompleteLaunch(bool launched, HANDLE process, DWORD error
         view_.StopPolling();
         starting_ = false;
         view_.EnableControl(TransferField::Cancel, false);
+        requestLock_.reset();
         view_.OperationFinished(Operation::Send, true);
         currentStatus_ = error == ERROR_CANCELLED ? Localize(language_, L"送信を開始しませんでした。", L"Sending didn't start.") : SendStartFailure(language_);
         view_.SetControlText(TransferField::Status, currentStatus_);
@@ -447,6 +452,7 @@ void SenderController::FinishChild(DWORD exitCode) {
     view_.EnableControl(TransferField::PrimaryAction, selectedBytes_.has_value());
     view_.SetControlText(TransferField::Status, currentStatus_);
     view_.SetControlText(TransferField::Details, currentDetails_);
+    requestLock_.reset();
     view_.OperationFinished(Operation::Send, canCloseAfterCompletion);
 }
 

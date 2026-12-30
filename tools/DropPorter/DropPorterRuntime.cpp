@@ -17,12 +17,14 @@
 #include "DropPorterSessionMarkers.h"
 #include "DropPorterHelperFiles.h"
 #include "DropPorterRequestFile.h"
+#include "DropPorterSessionFiles.h"
 #include "DropPorterSendSelection.h"
 #include "DropPorterTargetFiles.h"
 
 #include <windows.h>
 #include <bcrypt.h>
 #include <aclapi.h>
+#include <cfgmgr32.h>
 #include <shellapi.h>
 #include <shlobj.h>
 #include <sddl.h>
@@ -1597,81 +1599,6 @@ std::wstring GuidText(const GUID& value) {
     return result;
 }
 
-// Accessed only while holding the existing global radio-operation mutex. The
-// claim makes a retained adapter visible across Windows users and sessions.
-constexpr wchar_t kMachineRadioClaimsKey[] = L"SOFTWARE\\DropPorter\\RadioRecovery";
-constexpr DWORD kMachineRadioClaimFlags = RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY;
-
-fs::path ParseMachineRadioClaim(std::wstring_view buffer, DWORD bytes) {
-    if (bytes < sizeof(wchar_t) || bytes % sizeof(wchar_t) != 0 ||
-        bytes / sizeof(wchar_t) > buffer.size())
-        Fail("runtime_radio_claim_invalid");
-    // RegGetValue can reserve more bytes on the size query than it copies on read.
-    const auto data = buffer.substr(0, bytes / sizeof(wchar_t));
-    if (data.find(L'\0') != data.size() - 1) Fail("runtime_radio_claim_invalid");
-    const fs::path request(data.substr(0, data.size() - 1));
-    if (!request.is_absolute() || request.filename() != request_file::FileName ||
-        !request_file::ValidDirectory(request.parent_path().filename().wstring()))
-        Fail("runtime_radio_claim_invalid");
-    return request;
-}
-
-std::optional<fs::path> ReadMachineRadioClaim(const GUID& adapter) {
-    const auto id = GuidText(adapter);
-    DWORD bytes = 0;
-    const auto query = [&](void* data) {
-        return RegGetValueW(HKEY_LOCAL_MACHINE, kMachineRadioClaimsKey, id.c_str(),
-            kMachineRadioClaimFlags, nullptr, data, &bytes);
-    };
-    auto result = query(nullptr);
-    if (result == ERROR_FILE_NOT_FOUND || result == ERROR_PATH_NOT_FOUND) return std::nullopt;
-    if (result != ERROR_SUCCESS) FailWin32("runtime_radio_claim_read_failed", static_cast<DWORD>(result));
-    if (bytes < sizeof(wchar_t) || bytes > 65536 || bytes % sizeof(wchar_t) != 0)
-        Fail("runtime_radio_claim_invalid");
-    std::wstring data(bytes / sizeof(wchar_t), L'\0');
-    result = query(data.data());
-    if (result != ERROR_SUCCESS) FailWin32("runtime_radio_claim_read_failed", static_cast<DWORD>(result));
-    return ParseMachineRadioClaim(data, bytes);
-}
-
-struct MachineRadioClaimKey {
-    HKEY value{};
-    ~MachineRadioClaimKey() { if (value) RegCloseKey(value); }
-};
-
-void WriteMachineRadioClaim(const GUID& adapter, const fs::path& request) {
-    PSECURITY_DESCRIPTOR descriptor = nullptr;
-    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
-        L"O:BAG:BAD:P(A;;KA;;;SY)(A;;KA;;;BA)", SDDL_REVISION_1, &descriptor, nullptr))
-        FailWin32("runtime_radio_claim_security_failed");
-    SECURITY_ATTRIBUTES attributes{sizeof(attributes), descriptor, FALSE};
-    MachineRadioClaimKey key;
-    const auto opened = RegCreateKeyExW(HKEY_LOCAL_MACHINE, kMachineRadioClaimsKey, 0, nullptr, REG_OPTION_NON_VOLATILE,
-        KEY_QUERY_VALUE | KEY_SET_VALUE | KEY_WOW64_64KEY, &attributes, &key.value, nullptr);
-    LocalFree(descriptor);
-    if (opened != ERROR_SUCCESS) FailWin32("runtime_radio_claim_open_failed", static_cast<DWORD>(opened));
-    const auto id = GuidText(adapter);
-    const auto& text = request.native();
-    const auto written = RegSetValueExW(key.value, id.c_str(), 0, REG_SZ,
-        reinterpret_cast<const BYTE*>(text.c_str()), static_cast<DWORD>((text.size() + 1) * sizeof(wchar_t)));
-    if (written != ERROR_SUCCESS) FailWin32("runtime_radio_claim_write_failed", static_cast<DWORD>(written));
-    const auto flushed = RegFlushKey(key.value);
-    if (flushed != ERROR_SUCCESS) FailWin32("runtime_radio_claim_write_failed", static_cast<DWORD>(flushed));
-}
-
-void ClearMachineRadioClaim(const GUID& adapter, const fs::path& request) {
-    const auto claimed = ReadMachineRadioClaim(adapter);
-    if (!claimed || !SamePath(*claimed, request)) return;
-    MachineRadioClaimKey key;
-    const auto opened = RegOpenKeyExW(HKEY_LOCAL_MACHINE, kMachineRadioClaimsKey, 0,
-        KEY_QUERY_VALUE | KEY_SET_VALUE | KEY_WOW64_64KEY, &key.value);
-    if (opened != ERROR_SUCCESS) FailWin32("runtime_radio_claim_open_failed", static_cast<DWORD>(opened));
-    const auto removed = RegDeleteValueW(key.value, GuidText(adapter).c_str());
-    if (removed != ERROR_SUCCESS) FailWin32("runtime_radio_claim_clear_failed", static_cast<DWORD>(removed));
-    const auto flushed = RegFlushKey(key.value);
-    if (flushed != ERROR_SUCCESS) FailWin32("runtime_radio_claim_clear_failed", static_cast<DWORD>(flushed));
-}
-
 std::wstring NewNdiscapSessionName() {
     std::array<UCHAR, 16> bytes{};
     const NTSTATUS status = BCryptGenRandom(nullptr, bytes.data(), static_cast<ULONG>(bytes.size()),
@@ -1749,12 +1676,12 @@ public:
     NdiscapSessionOwner(const NdiscapSessionOwner&) = delete;
     NdiscapSessionOwner& operator=(const NdiscapSessionOwner&) = delete;
 
-    void Launch(const Adapter& adapter, const std::function<void()>& checkIntent,
+    void Launch(const Adapter& adapter, const fs::path& sessionDirectory, const std::function<void()>& checkIntent,
                 const std::function<void(std::string_view)>& mark) {
         if (process_) Fail("ndiscap_session_already_started");
         checkIntent();
         sessionName_ = NewNdiscapSessionName();
-        helperDirectory_ = ProtectedProgramFilesDirectory() / (L"AWDLWin." + sessionName_);
+        helperDirectory_ = sessionDirectory / L"ndiscap";
         scriptPath_ = helperDirectory_ / L"ndiscap-session.ps1";
         readyPath_ = helperDirectory_ / L"ndiscap-ready.txt";
         readyTempPath_ = helperDirectory_ / L"ndiscap-ready.txt.tmp";
@@ -2727,14 +2654,6 @@ bool IsCleanKeptRadioJournal(const RuntimeJournal& journal) {
     return true;
 }
 
-void CompleteMachineRadioClaim(const GUID& adapter, const fs::path& claim) {
-    // Keep completion visible on the claimed request if registry cleanup is interrupted.
-    const auto completed = claim.parent_path() / markers::RecoveryCompletedFileName;
-    if (!HasExactMarker(completed, markers::RecoveryCompletedContent))
-        WriteAtomic(completed, markers::RecoveryCompletedContent);
-    ClearMachineRadioClaim(adapter, claim);
-}
-
 std::string ArrivalStamp(const FILETIME& time) {
     return std::to_string((static_cast<ULONGLONG>(time.dwHighDateTime) << 32) | time.dwLowDateTime);
 }
@@ -2750,6 +2669,16 @@ bool CanKeepCurrentWifiAfterArrival(bool singleFunction, const WifiSnapshot& sav
     return !singleFunction || HasNewWifiConnection(saved, live) || tx10ub::host::WifiStateRestored(saved, live);
 }
 
+// The attachment that a record was made on has ended since.
+bool ReattachedSince(const fs::path& candidate, const std::optional<FILETIME>& arrival) {
+    if (!arrival) return false;
+    const auto stamp = ReadTextIfPresent(candidate / L"radio.attachment", 32);
+    if (!stamp.empty()) return stamp != ArrivalStamp(*arrival);
+    WIN32_FILE_ATTRIBUTE_DATA snapshot{};
+    return GetFileAttributesExW((candidate / markers::RadioSnapshotFileName).c_str(), GetFileExInfoStandard, &snapshot) &&
+        CompareFileTime(&*arrival, &snapshot.ftLastWriteTime) > 0;
+}
+
 // A device instance ID survives unplugging. A later attachment cannot inherit
 // the old session's device settings, even on the same USB port.
 bool RetireReattachedRadio(const Context& context, RuntimeJournal& journal) {
@@ -2757,11 +2686,8 @@ bool RetireReattachedRadio(const Context& context, RuntimeJournal& journal) {
     if (!HasExactMarker(privateMarker, markers::RecoverySupersededContent)) {
         const auto instance = ReadJournalWide(journal.adapterInstanceId, "adapter_instance_id");
         const auto arrival = tx10ub::host::DeviceLastArrival(instance);
-        WIN32_FILE_ATTRIBUTE_DATA snapshot{};
         const auto stamp = ReadTextIfPresent(context.candidate / L"radio.attachment", 32);
-        const bool changed = arrival && (!stamp.empty() ? stamp != ArrivalStamp(*arrival) :
-            GetFileAttributesExW((context.candidate / markers::RadioSnapshotFileName).c_str(),
-                GetFileExInfoStandard, &snapshot) && CompareFileTime(&*arrival, &snapshot.ftLastWriteTime) > 0);
+        const bool changed = ReattachedSince(context.candidate, arrival);
         if (!HasJournalFlag(journal, JournalDirectIhv) && !changed) return false;
         const auto adapter = tx10ub::host::DiscoverAdapterByGuid(journal.adapterGuid);
         if (!instance.empty() && _wcsicmp(adapter.instanceId.c_str(), instance.c_str()) != 0)
@@ -2816,43 +2742,6 @@ bool RetireReattachedRadio(const Context& context, RuntimeJournal& journal) {
     return true;
 }
 
-std::optional<fs::path> CheckMachineRadioClaim(const Context& current, const GUID& adapter) {
-    const auto claim = ReadMachineRadioClaim(adapter);
-    if (!claim) return std::nullopt;
-    const auto requestDir = claim->parent_path();
-    if (HasExactMarker(requestDir / markers::RecoveryCompletedFileName, markers::RecoveryCompletedContent)) {
-        CompleteMachineRadioClaim(adapter, *claim);
-        return std::nullopt;
-    }
-    if (!SamePath(current.requestDir.parent_path(), requestDir.parent_path()))
-        Fail(supervisor::ForeignRadioClaimReason);
-    const auto effective = ResolveRadioSuccessorRequest(*claim, current.executableDir);
-    auto journal = std::make_unique<RuntimeJournal>();
-    const auto context = ValidateRecoveryRequest(effective, current.executableDir, *journal);
-    if (HasJournalFlag(*journal, JournalRestoreComplete)) {
-        CompleteMachineRadioClaim(adapter, *claim);
-        return std::nullopt;
-    }
-    if (RetireReattachedRadio(context, *journal)) {
-        ClearMachineRadioClaim(adapter, *claim);
-        return std::nullopt;
-    }
-    return claim;
-}
-
-void ClearRestoredMachineRadioClaim(const GUID& adapter, const fs::path& restoredRequest,
-                                   const fs::path& executableDir) {
-    try {
-        const auto claim = ReadMachineRadioClaim(adapter);
-        if (!claim || !SamePath(claim->parent_path().parent_path(), restoredRequest.parent_path().parent_path())) return;
-        if (SamePath(*claim, restoredRequest) ||
-            SamePath(ResolveRadioSuccessorRequest(*claim, executableDir), restoredRequest))
-            CompleteMachineRadioClaim(adapter, *claim);
-    } catch (const std::exception& error) {
-        std::cerr << "radio_claim_cleanup_failed=" << error.what() << '\n';
-    }
-}
-
 std::optional<FILETIME> RecoverySessionCreatedAt(const fs::path& privateDirectory) {
     WIN32_FILE_ATTRIBUTE_DATA attributes{};
     if (!GetFileAttributesExW(privateDirectory.c_str(), GetFileExInfoStandard, &attributes) ||
@@ -2870,16 +2759,6 @@ void PublishRecoveryAdapter(const fs::path& directory, const RuntimeJournal& jou
 std::vector<fs::path> RetireSupersededWifiRecoveries(const fs::path& sessions, const fs::path& executableDir,
     const GUID& adapterGuid, const std::wstring& instanceId) {
     if (instanceId.empty()) return {};
-    std::optional<fs::path> activeRequest;
-    try {
-        if (const auto claim = ReadMachineRadioClaim(adapterGuid)) {
-            if (!SamePath(claim->parent_path().parent_path(), sessions)) return {};
-            activeRequest = ResolveRadioSuccessorRequest(*claim, executableDir);
-        }
-    } catch (const std::exception&) {
-        return {};
-    }
-
     std::optional<FILETIME> latestRestored;
     std::vector<std::pair<fs::path, FILETIME>> pending;
     auto journal = std::make_unique<RuntimeJournal>();
@@ -2888,7 +2767,6 @@ std::vector<fs::path> RetireSupersededWifiRecoveries(const fs::path& sessions, c
         const auto& directory = it->path();
         if (!request_file::ValidDirectory(directory.filename().native())) continue;
         const auto request = directory / request_file::FileName;
-        if (activeRequest && SamePath(request, *activeRequest)) continue;
         try {
             const auto context = ValidateRecoveryRequest(request, executableDir, *journal);
             if (!HasJournalFlag(*journal, JournalRestoreComplete) &&
@@ -2924,6 +2802,133 @@ std::vector<fs::path> RetireSupersededWifiRecoveries(const fs::path& sessions, c
         superseded.push_back(request);
     }
     return superseded;
+}
+
+// Only an unfinished record that can still restore a registered adapter matters.
+bool NeedsRecovery(const fs::path& candidate, RuntimeJournal& journal) {
+    const fs::path request(candidate.native() + std::wstring(request_file::DirectorySuffix));
+    if (HasExactMarker(candidate / markers::RecoverySupersededFileName, markers::RecoverySupersededContent) ||
+        HasExactMarker(request / markers::RecoverySupersededFileName, markers::RecoverySupersededContent) ||
+        HasExactMarker(request / markers::RecoveryCompletedFileName, markers::RecoveryCompletedContent)) return false;
+    const auto path = candidate / markers::RadioSnapshotFileName;
+    Handle file(CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+    if (!file) {
+        const DWORD error = GetLastError();
+        return error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND;
+    }
+    file.reset();
+    std::wstring instance;
+    try {
+        ReadRuntimeJournal(path, journal);
+        instance = ReadJournalWide(journal.adapterInstanceId, "adapter_instance_id");
+    } catch (const std::exception&) {
+        return false; // Recovery cannot use a broken record either.
+    }
+    if (HasJournalFlag(journal, JournalRestoreComplete) || HasJournalFlag(journal, JournalRadioAdopted)) return false;
+    if (HasJournalFlag(journal, JournalDirectIhv) && !HasPendingRadioWork(journal)) return false;
+    if (instance.empty()) return true;
+    // PHANTOM also finds an adapter that is unplugged but still registered.
+    DEVINST node{};
+    return CM_Locate_DevNodeW(&node, instance.data(), CM_LOCATE_DEVNODE_PHANTOM) != CR_NO_SUCH_DEVNODE;
+}
+
+std::vector<fs::path> Candidates(const fs::path& sessions) {
+    std::vector<fs::path> result;
+    std::error_code error;
+    for (fs::directory_iterator it(sessions, error), end; it != end && !error; it.increment(error))
+        if (request_file::ValidDirectory(it->path().filename().native() + std::wstring(request_file::DirectorySuffix)))
+            result.push_back(it->path());
+    return result;
+}
+
+bool SameInstance(const RuntimeJournal& journal, const std::wstring& instance) {
+    try {
+        return !instance.empty() &&
+            _wcsicmp(ReadJournalWide(journal.adapterInstanceId, "adapter_instance_id").c_str(), instance.c_str()) == 0;
+    } catch (const std::exception&) { return false; }
+}
+
+// Call only while holding the global transfer mutex, so no other session is in use.
+// Each directory is decided alone. The caller names the adapter it has just
+// restored, which leaves nothing for that adapter's other records to do.
+void RemoveUnusedCandidates(const fs::path& sessions, const fs::path& current, const std::wstring& restoredInstance,
+    void (*validate)(const fs::path&) = ValidatePrivateRuntimeDirectorySecurity) {
+    auto journal = std::make_unique<RuntimeJournal>();
+    for (const auto& path : Candidates(sessions)) {
+        if (path == current) continue;
+        *journal = {};
+        if (NeedsRecovery(path, *journal) && !SameInstance(*journal, restoredInstance)) continue;
+        (void)dropporter::session_files::RemoveTree(path, validate);
+    }
+}
+
+// Earlier versions left restored records next to older unfinished ones. Mark the
+// latter with the existing validated check before the restored records go away.
+void RetireEarlierVersionRecoveries(const fs::path& sessions, const fs::path& executableDir) {
+    auto journal = std::make_unique<RuntimeJournal>();
+    for (const auto& path : Candidates(sessions)) {
+        *journal = {};
+        if (NeedsRecovery(path, *journal) && HasJournalFlag(*journal, JournalDirectIhv))
+            RetireSupersededWifiRecoveries(sessions, executableDir, journal->adapterGuid,
+                ReadJournalWide(journal->adapterInstanceId, "adapter_instance_id"));
+    }
+}
+
+// Another Windows user may still have to restore this adapter. Only reads.
+bool HasForeignRecovery(const fs::path& profiles, const fs::path& sessions, const Adapter& adapter,
+    void (*validate)(const fs::path&) = ValidatePrivateRuntimeDirectorySecurity) {
+    const auto arrival = tx10ub::host::DeviceLastArrival(adapter.instanceId);
+    auto journal = std::make_unique<RuntimeJournal>();
+    std::error_code error;
+    for (fs::directory_iterator it(profiles, error), end; it != end && !error; it.increment(error)) {
+        const auto attributes = GetFileAttributesW(it->path().c_str());
+        if (attributes == INVALID_FILE_ATTRIBUTES || !(attributes & FILE_ATTRIBUTE_DIRECTORY) ||
+            (attributes & FILE_ATTRIBUTE_REPARSE_POINT)) continue;
+        const auto other = it->path() / L"AppData" / L"Local" / L"DropPorter" / L"Sessions";
+        if (SamePath(other, sessions)) continue;
+        for (const auto& candidate : Candidates(other)) {
+            try {
+                validate(candidate);
+                *journal = {};
+                // Unplugging or restarting the PC has already ended the transfer state.
+                if (NeedsRecovery(candidate, *journal) && MayReferToAdapter(*journal, adapter) &&
+                    !ReattachedSince(candidate, arrival)) return true;
+            } catch (const std::exception&) {}
+        }
+    }
+    return false;
+}
+
+fs::path UserProfilesDirectory() {
+    PWSTR raw = nullptr;
+    const HRESULT result = SHGetKnownFolderPath(FOLDERID_UserProfiles, KF_FLAG_DEFAULT, nullptr, &raw);
+    const fs::path path(SUCCEEDED(result) && raw ? raw : L"");
+    CoTaskMemFree(raw);
+    if (path.empty()) Fail("user_profiles_directory_unavailable");
+    return path;
+}
+
+// Earlier versions kept capture files in Program Files and a pointer in the registry.
+void RemoveEarlierVersionData() {
+    constexpr std::wstring_view prefix = L"AWDLWin.DropPorter.NdisCap.";
+    std::vector<fs::path> directories;
+    std::error_code error;
+    for (fs::directory_iterator it(ProtectedProgramFilesDirectory(), error), end; it != end && !error; it.increment(error)) {
+        const auto name = it->path().filename().native();
+        if (name.starts_with(prefix) && name.size() == prefix.size() + 32 &&
+            name.find_first_not_of(L"0123456789abcdef", prefix.size()) == name.npos) directories.push_back(it->path());
+    }
+    for (const auto& path : directories)
+        (void)dropporter::session_files::RemoveTree(path, ValidatePrivateRuntimeDirectorySecurity);
+    (void)RegDeleteTreeW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\DropPorter");
+}
+
+void RemoveUnusedFiles(const fs::path& sessions, const fs::path& executableDir, const fs::path& current,
+    const std::wstring& restoredInstance) noexcept {
+    try { RetireEarlierVersionRecoveries(sessions, executableDir); } catch (...) {}
+    try { RemoveUnusedCandidates(sessions, current, restoredInstance); } catch (...) {}
+    try { RemoveEarlierVersionData(); } catch (...) {}
 }
 
 struct KeptSession {
@@ -2965,9 +2970,8 @@ std::optional<KeptSession> FindKeptSessionToAdopt(const Context& current, const 
             } catch (const std::exception&) {
                 Fail(kKeptRadioRecoveryRequired);
             }
-        } else if (keptMarker || hasSuccessorLink) {
-            Fail(kKeptRadioRecoveryRequired);
         } else {
+            // A finished session loses its private directory first.
             const DWORD candidateError = GetLastError();
             if (candidateError != ERROR_FILE_NOT_FOUND && candidateError != ERROR_PATH_NOT_FOUND)
                 Fail(kKeptRadioRecoveryRequired);
@@ -3039,8 +3043,6 @@ public:
         bool apRestored = false, auxiliaryRestored = false, rxReinitialized = false;
         bool vendorStateUnchanged = false;
         bool radioKept = false;
-        std::optional<fs::path> priorMachineRadioClaim;
-        bool wroteOwnMachineRadioClaim = false;
         bool childStarted = false, childExited = false;
         bool safeToRestore = true;
         bool preparationCancelled = false;
@@ -3231,12 +3233,15 @@ public:
             WaitForTransferHelpersToExit(checkPreparationIntent, record);
             checkPreparationIntent();
             mark("previous_helpers_checked");
+            RemoveUnusedFiles(context_.candidate.parent_path(), context_.executableDir, context_.candidate, {});
+            mark("unused_files_removed");
 
             setStatus(supervisor::Phase::PreparingAdapter);
             record("send_state=preparing_adapter");
             auto adapter = tx10ub::host::DiscoverTransferAdapter();
             mark("adapter_discovered");
-            priorMachineRadioClaim = CheckMachineRadioClaim(context_, adapter.guid);
+            if (HasForeignRecovery(UserProfilesDirectory(), context_.candidate.parent_path(), adapter))
+                Fail(supervisor::ForeignRadioClaimReason);
             realtekHash = Sha256(tx10ub::host::RealtekServiceDriverPath());
             if (tx10ub::host::ClassifyDriverImage(realtekHash) != adapter.driverImage)
                 Fail(supervisor::UnsupportedDriverReason);
@@ -3256,7 +3261,7 @@ public:
             // read-only until the helper is ready to capture on the adapter.
             ndiscapSession = std::make_unique<NdiscapSessionOwner>();
             mark("ndiscap_launch_started");
-            ndiscapSession->Launch(adapter, checkPreparationIntent, mark);
+            ndiscapSession->Launch(adapter, context_.candidate, checkPreparationIntent, mark);
             if (!context_.request.receive) {
                 checkPreparationIntent();
                 sendBle.emplace();
@@ -3275,7 +3280,6 @@ public:
             // with its original Wi-Fi snapshot and its restoration obligations.
             const auto originalArrival = tx10ub::host::DeviceLastArrival(adapter.instanceId);
             auto kept = FindKeptSessionToAdopt(context_, adapter);
-            if (priorMachineRadioClaim && !kept) Fail(kKeptRadioRecoveryRequired);
             if (kept) record("radio_kept_adopt_from=" + Utf8(kept->context.request.candidateName));
             mark("previous_radio_state_checked");
 
@@ -3949,17 +3953,7 @@ public:
                         !HasJournalFlag(journal, JournalLowerFenceUnconfirmed) &&
                         !HasJournalFlag(journal, JournalWpsClearPending) &&
                         WaitForSingleObject(context_.owner.get(), 0) == WAIT_TIMEOUT && stillDisconnected();
-                    bool claimedForNextTransfer = false;
                     if (keepRadioEligible) {
-                        wroteOwnMachineRadioClaim = true;
-                        try {
-                            WriteMachineRadioClaim(journal.adapterGuid, context_.requestPath);
-                            claimedForNextTransfer = true;
-                        } catch (const std::exception& error) {
-                            record(std::string("radio_keep_unavailable=") + error.what());
-                        }
-                    }
-                    if (claimedForNextTransfer) {
                         SetJournalFlag(journal, JournalRadioKept, true);
                         persistJournal();
                         const auto keptMarker = context_.requestDir / markers::RadioKeptFileName;
@@ -4056,16 +4050,6 @@ public:
                 safeToRestore = false;
             }
         }
-        if (journalRestored && (priorMachineRadioClaim || wroteOwnMachineRadioClaim)) {
-            try {
-                const auto claim = ReadMachineRadioClaim(journal.adapterGuid);
-                if (claim && (SamePath(*claim, context_.requestPath) ||
-                    (priorMachineRadioClaim && SamePath(*claim, *priorMachineRadioClaim))))
-                    CompleteMachineRadioClaim(journal.adapterGuid, *claim);
-            } catch (const std::exception& error) {
-                record(std::string("radio_claim_cleanup_failed=") + error.what());
-            }
-        }
         if (!safeToRestore || !radioRestoreOk) {
             if (restoreBlockReason.empty()) restoreBlockReason = "radio_or_service_restore_unconfirmed";
             record("restore_failure=restore_blocked: " + restoreBlockReason);
@@ -4125,6 +4109,10 @@ public:
         record(std::string("controller_exit=") + supervisor::PhaseName(finalStatus));
         setStatus(finalStatus, true);
         if (childLog) childLog.reset();
+        // The app reads the result from the request directory and removes that itself.
+        if (globalMutex) RemoveUnusedFiles(context_.candidate.parent_path(), context_.executableDir, {},
+            journalRestored ? sessionAdapter.instanceId : std::wstring{});
+        else (void)dropporter::session_files::RemoveTree(context_.candidate, ValidatePrivateRuntimeDirectorySecurity);
         return finalStatus == supervisor::Phase::Completed ? 0 : finalStatus == supervisor::Phase::Cancelled ? 2 : 1;
     }
 
@@ -4619,6 +4607,11 @@ int wmain(int argc, wchar_t** argv) {
             if (!IsAdministrator()) Fail("administrator_token_required");
             // Read the journal only after excluding a concurrent supervisor or recovery.
             OwnedMutex recoveryMutex(L"Global\\AWDLWinSend");
+            struct Cleanup {
+                fs::path sessions, executableDir;
+                std::wstring restoredInstance;
+                ~Cleanup() { RemoveUnusedFiles(sessions, executableDir, {}, restoredInstance); }
+            } cleanup{requestPath.parent_path().parent_path(), executableDir, {}};
             const auto effectiveRequestPath = ResolveRadioSuccessorRequest(requestPath, executableDir);
             auto journal = std::make_unique<RuntimeJournal>();
             auto context = ValidateRecoveryRequest(effectiveRequestPath, executableDir, *journal);
@@ -4635,9 +4628,6 @@ int wmain(int argc, wchar_t** argv) {
                 return 0;
             }
             if (!HasJournalFlag(*journal, JournalRestoreComplete)) {
-                const auto claim = CheckMachineRadioClaim(context, journal->adapterGuid);
-                if (claim && !SamePath(ResolveRadioSuccessorRequest(*claim, executableDir), effectiveRequestPath))
-                    Fail(kKeptRadioRecoveryRequired);
                 if (RetireReattachedRadio(context, *journal)) {
                     if (!SamePath(requestPath, effectiveRequestPath))
                         WriteAtomic(requestPath.parent_path() / markers::RecoverySupersededFileName,
@@ -4647,9 +4637,9 @@ int wmain(int argc, wchar_t** argv) {
             }
             const int recoveryExit = RecoverOwnedSession(std::move(context), *journal);
             if (recoveryExit == 0) {
+                cleanup.restoredInstance = instanceId;
                 WriteAtomic(effectiveRequestPath.parent_path() / markers::RecoveryCompletedFileName,
                     markers::RecoveryCompletedContent);
-                ClearRestoredMachineRadioClaim(journal->adapterGuid, effectiveRequestPath, executableDir);
                 RetireSupersededWifiRecoveries(effectiveRequestPath.parent_path().parent_path(), executableDir,
                     journal->adapterGuid, instanceId);
             }

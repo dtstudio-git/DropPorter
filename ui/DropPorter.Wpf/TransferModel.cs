@@ -110,7 +110,7 @@ public sealed class TransferModel : INotifyPropertyChanged
     {
         get
         {
-            if (!CanSelect || SelectedTarget is not { } target) return Action;
+            if (!CanSelect || SelectedTarget is not { } target) return Action.Length == 0 ? UiText.FindDevices : Action;
             bool duplicateName = Targets.Any(other => other != target &&
                 string.Equals(other.Name, target.Name, StringComparison.OrdinalIgnoreCase));
             return UiText.SendTo(duplicateName ? target.AccessibleName : target.Name);

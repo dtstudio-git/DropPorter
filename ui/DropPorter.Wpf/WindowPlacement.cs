@@ -17,9 +17,11 @@ internal static class WindowPlacement
     private static string SettingsPath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DropPorter", "window-placement.json");
 
-    public static void Restore(Window window)
+    internal static SavedWindowPlacement? ReadSaved() => Read(SettingsPath);
+
+    public static void Restore(Window window, SavedWindowPlacement? saved)
     {
-        if (Read(SettingsPath) is not { } saved) return;
+        if (saved is null) return;
         var placement = NewPlacement();
         placement.ShowCommand = saved.Maximized ? ShowMaximized : ShowNormal;
         placement.Normal = new() { Left = saved.Left, Top = saved.Top, Right = saved.Right, Bottom = saved.Bottom };

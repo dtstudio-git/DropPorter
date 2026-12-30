@@ -4,8 +4,14 @@ namespace dropporter {
 
 using tx10ub::receive_state::Phase;
 
-ReceiverController::ReceiverController(ShareLifecycle& lifecycle, TransferView& view, UiLanguage language)
-    : language_(language), lifecycle_(lifecycle), view_(view), downloadsPath_(PreferredReceiveFolder()) {}
+ReceiverController::ReceiverController(ShareLifecycle& lifecycle, TransferView& view, UiLanguage language, bool deferFolder)
+    : language_(language), lifecycle_(lifecycle), view_(view) {
+    if (!deferFolder) LoadReceiveFolder();
+}
+
+void ReceiverController::LoadReceiveFolder() {
+    downloadsPath_ = PreferredReceiveFolder();
+}
 
 bool ReceiverController::IsRunning() const noexcept { return running_; }
 
@@ -127,7 +133,10 @@ void ReceiverController::StartReceive() {
         if (!generated) break;
         token = *generated;
         requestDirectory_ = artifacts / request_file::Directory(token);
-        if (CreateDirectoryW(requestDirectory_.c_str(), nullptr)) break;
+        if (CreateDirectoryW(requestDirectory_.c_str(), nullptr)) {
+            requestLock_.reset(session_files::LockRequest(requestDirectory_));
+            break;
+        }
         if (GetLastError() != ERROR_ALREADY_EXISTS) {
             requestDirectory_.clear();
             break;
@@ -184,6 +193,7 @@ void ReceiverController::StartReceive() {
     RefreshControls();
     if (!view_.StartPolling()) {
         starting_ = false;
+        requestLock_.reset();
         view_.OperationFinished(Operation::Receive, true);
         currentStatus_ = Localize(language_, L"受信を開始できませんでした。Drop Porterを開き直してください。", L"Couldn't start receiving. Close and reopen Drop Porter.");
         view_.SetControlText(TransferField::Status, currentStatus_);
@@ -202,6 +212,7 @@ void ReceiverController::CompleteLaunch(bool launched, HANDLE process, DWORD err
         cancelAfterStart_ = false;
         view_.StopPolling();
         starting_ = false;
+        requestLock_.reset();
         view_.OperationFinished(Operation::Receive, true);
         currentStatus_ = error == ERROR_CANCELLED ? Localize(language_, L"受信を開始しませんでした。", L"Receiving didn't start.") : ReceiveStartFailure(language_);
         view_.SetControlText(TransferField::Status, currentStatus_);
@@ -540,6 +551,7 @@ void ReceiverController::FinishChild(DWORD exitCode) {
     view_.SetControlText(TransferField::Details, currentDetails_);
     view_.SetControlText(TransferField::Target, receiveState_ ? receiveState_->sender : L"");
     RefreshSavedFiles(receiveState_ ? receiveState_->savedPaths : std::vector<std::wstring>{});
+    requestLock_.reset();
     view_.OperationFinished(Operation::Receive, canCloseAfterCompletion);
 }
 

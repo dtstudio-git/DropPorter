@@ -1,4 +1,4 @@
-Drop Porter 0.3.0 for Windows x64
+Drop Porter 0.3.1 for Windows x64
 
 必要なもの
   対応するWi-Fi子機と純正ドライバー（別途インストールが必要）

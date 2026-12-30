@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
@@ -17,25 +18,29 @@ namespace DropPorter.Wpf;
 public partial class MainWindow : Window
 {
     public TransferModel Send { get; } = new();
-    public TransferModel Receive { get; } = new();
+    private TransferModel? receive;
+    public TransferModel Receive => receive ??= new();
     private nint session;
     private string[]? pendingSendFiles;
-    private bool pickingSendFiles;
+    private bool pickingSendFiles, importingDroppedFiles;
+    private readonly VirtualFileDrop virtualFiles = new();
     private bool refreshing, invoking, allowClose, closeConfirmed, closingPending, wasIncoming;
     private readonly WifiRecovery wifiRecovery = new();
-    private bool devicesChanged;
+    private bool devicesChanged, closed;
     private readonly ReceiveOfferDecision receiveOfferDecision = new();
     private int resultRevision;
     private SavedWindowPlacement? placementOnClose;
     private SettingsWindow? settingsWindow;
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(250) };
-    private readonly ReceiveNotifications receiveNotifications;
-    public MainWindow()
+    private ReceiveNotifications? receiveNotifications;
+    private readonly Task<SavedWindowPlacement?> initialPlacement;
+    public MainWindow() : this(Task.Run(WindowPlacement.ReadSaved)) { }
+    internal MainWindow(Task<SavedWindowPlacement?> placement)
     {
+        initialPlacement = placement;
         InitializeComponent(); DataContext = this;
         AddHandler(Hyperlink.RequestNavigateEvent, new RequestNavigateEventHandler(OpenDriverSupport));
-        receiveNotifications = new(Dispatcher, OnReceiveNotification);
-        timer.Tick += (_, _) => Invoke(TransferMode.Send, BridgeCommand.Poll);
+        timer.Tick += Poll;
     }
     private void OpenDriverSupport(object sender, RequestNavigateEventArgs e)
     {
@@ -50,30 +55,66 @@ public partial class MainWindow : Window
                 "Drop Porter", MessageBoxButton.OK, MessageBoxImage.Information);
         }
     }
-    private void InitializeNative(object? sender, EventArgs e)
+    private void RestorePlacement(object? sender, EventArgs e)
     {
-        WindowPlacement.Restore(this);
+        TransferTabs.IsChromeEnabled = false;
+        WindowPlacement.Restore(this, initialPlacement.GetAwaiter().GetResult());
+        ContentRendered += InitializeNative;
+    }
+    private async void InitializeNative(object? sender, EventArgs e)
+    {
+        ContentRendered -= InitializeNative;
+        if (closed) return;
         try
         {
+            // Loading the DLL can block on disk. Only session calls need the UI thread.
+            await Task.Run(Native.LoadBridge);
+            if (closed) return;
             session = Native.CreateSession(new WindowInteropHelper(this).Handle);
             if (session == 0) throw new InvalidOperationException(UiText.TransferSetupError);
-            // Registration can take over a second on a cold start; show the window first.
-            // Until then Update() skips toasts, and the next refresh shows a pending offer.
-            ContentRendered += RegisterNotifications;
             ((HwndSource)PresentationSource.FromVisual(this)!).AddHook(OnDeviceChange);
-            wifiRecovery.RefreshRequest(session);
-            Refresh(); timer.Start();
+            wifiRecovery.EnsureInitialScan();
+            Send.Apply(new TransferState
+            {
+                Action = Native.Text(session, TransferMode.Send, TextField.PrimaryAction),
+                CanChoose = Native.DD_Value(session, TransferMode.Send, ValueKind.ControlEnabled, (int)TextField.ChooseFile) == 1
+            });
+            if (receive is not null) RefreshReceive();
+            TransferTabs.IsChromeEnabled = true;
+            timer.Start();
         }
         catch (Exception error) when (error is DllNotFoundException or BadImageFormatException or EntryPointNotFoundException or InvalidOperationException)
         {
+            if (closed) return;
             MessageBox.Show(this, UiText.StartupError,
                 "Drop Porter", MessageBoxButton.OK, MessageBoxImage.Error); Close();
+            return;
         }
     }
-    private void RegisterNotifications(object? sender, EventArgs e)
+    private void ReceiveSelected(object sender, RoutedEventArgs e)
     {
-        ContentRendered -= RegisterNotifications;
-        if (session != 0) receiveNotifications.Register();
+        if (sender is not TabItem tab || e.OriginalSource != tab || tab.Content is not null) return;
+        if (session != 0) RefreshReceive();
+        tab.Content = ((DataTemplate)tab.Resources["ReceivePage"]).LoadContent();
+    }
+    private void RefreshReceive()
+    {
+        refreshing = true;
+        try { Receive.Apply(Native.ReadTransferState(session, TransferMode.Receive)); }
+        finally { refreshing = false; }
+        if (receiveNotifications is null)
+        {
+            receiveNotifications = new(Dispatcher, OnReceiveNotification);
+            _ = Task.Run(receiveNotifications.Register);
+        }
+    }
+    private void Poll(object? sender, EventArgs e)
+    {
+        if (session == 0 || invoking || wifiRecovery.IsRunning) return;
+        if (closingPending || Native.DD_Value(session, TransferMode.Send, ValueKind.PollRequired) != 0)
+            Invoke(TransferMode.Send, BridgeCommand.Poll);
+        else if (devicesChanged || wifiRecovery.InitialScanReady)
+            RefreshRecovery();
     }
     private nint OnDeviceChange(nint hwnd, int message, nint wParam, nint lParam, ref bool handled)
     {
@@ -90,27 +131,24 @@ public partial class MainWindow : Window
             var sendState = Native.ReadTransferState(session, TransferMode.Send);
             if (!sendState.CanChoose || closingPending || wifiRecovery.IsRestoring) pendingSendFiles = null;
             Send.Apply(pendingSendFiles is null ? sendState : sendState.WithPendingSendFiles(pendingSendFiles));
-            Receive.Apply(Native.ReadTransferState(session, TransferMode.Receive));
+            receive?.Apply(Native.ReadTransferState(session, TransferMode.Receive));
         }
         finally { refreshing = false; }
-        if (Receive.IsIncoming && !wasIncoming)
+        var incoming = receive?.IsIncoming == true;
+        if (incoming && !wasIncoming)
         {
             TransferTabs.SelectedIndex = (int)TransferMode.Receive;
             if (!IsActive) FlashTaskbar();
         }
-        wasIncoming = Receive.IsIncoming;
-        var offer = Receive.IsIncoming && !closeConfirmed ? Native.Text(session, TransferMode.Receive, TextField.OfferToken) : "";
+        wasIncoming = incoming;
+        var offer = incoming && !closeConfirmed ? Native.Text(session, TransferMode.Receive, TextField.OfferToken) : "";
         DateTimeOffset? expiration = offer.Length != 0 && DateTimeOffset.TryParseExact(Native.Text(session, TransferMode.Receive, TextField.OfferExpiration),
             "yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var deadline)
             ? deadline : null;
-        receiveNotifications.Update(offer, expiration, Receive.Peer, Receive.OfferNotificationText);
-        wifiRecovery.RefreshTransferState(session);
-        if (devicesChanged && !wifiRecovery.IsTransferActive && !wifiRecovery.IsRestoring)
-        {
-            devicesChanged = false;
-            wifiRecovery.RefreshRequest(session);
-        }
-        UpdateRecoveryNotice();
+        if (receive is not null) receiveNotifications?.Update(offer, expiration, receive.Peer, receive.OfferNotificationText);
+        RefreshRecovery();
+        if (!wifiRecovery.IsTransferActive && pendingSendFiles is null && !importingDroppedFiles)
+            virtualFiles.RemoveUnused(Send.SendFiles);
         if (Native.DD_Value(session, TransferMode.Send, ValueKind.ConfirmClose) != 1) closeConfirmed = false;
         if (!invoking)
         {
@@ -138,6 +176,16 @@ public partial class MainWindow : Window
         invoking = true;
         try { Native.DD_Command(session, mode, command, path, index); }
         finally { invoking = false; Refresh(); }
+    }
+    private void RefreshRecovery()
+    {
+        wifiRecovery.RefreshTransferState(session);
+        if (devicesChanged && !wifiRecovery.IsTransferActive && !wifiRecovery.IsRestoring)
+        {
+            devicesChanged = false;
+            wifiRecovery.RefreshRequest(session);
+        }
+        UpdateRecoveryNotice();
     }
     private void UpdateRecoveryNotice()
     {
@@ -235,8 +283,8 @@ public partial class MainWindow : Window
     }
     private void UpdateTaskbar(bool restoring)
     {
-        var measured = Send.HasProgress ? Send : Receive.HasProgress ? Receive : null;
-        Taskbar.ProgressState = restoring || Send.ShowBusyRing || Receive.ShowBusyRing
+        var measured = Send.HasProgress ? Send : receive?.HasProgress == true ? receive : null;
+        Taskbar.ProgressState = restoring || Send.ShowBusyRing || receive?.ShowBusyRing == true
             ? TaskbarItemProgressState.Indeterminate
             : measured is null ? TaskbarItemProgressState.None : TaskbarItemProgressState.Normal;
         Taskbar.ProgressValue = measured?.ProgressValue / 100 ?? 0;
@@ -257,7 +305,7 @@ public partial class MainWindow : Window
     }
     private void SendAction(object sender, RoutedEventArgs e)
     {
-        if (pendingSendFiles is null) Invoke(TransferMode.Send, BridgeCommand.Start);
+        if (pendingSendFiles is null && !importingDroppedFiles) Invoke(TransferMode.Send, BridgeCommand.Start);
     }
     private void RefreshTargets(object sender, RoutedEventArgs e) => Invoke(TransferMode.Send, BridgeCommand.RefreshTargets);
     private void SendCancel(object sender, RoutedEventArgs e) => Invoke(TransferMode.Send, BridgeCommand.Cancel);
@@ -291,17 +339,39 @@ public partial class MainWindow : Window
         var list = (ListBox)sender;
         if (ItemsControl.ContainerFromElement(list, (DependencyObject)e.OriginalSource) is ListBoxItem && Receive.CanOpenFile) OpenFile(sender, e);
     }
-    private static string[]? DroppedFiles(DragEventArgs e) =>
-        e.Data.GetData(DataFormats.FileDrop) is string[] { Length: > 0 } paths ? paths : null;
+    private bool CanAcceptFileDrop(DragEventArgs e) =>
+        session != 0 && !invoking && !importingDroppedFiles && !closingPending && !wifiRecovery.IsRestoring &&
+        Send.CanChoose && (e.AllowedEffects & DragDropEffects.Copy) != 0;
+
     private void FileDragOver(object sender, DragEventArgs e)
     {
-        e.Effects = !wifiRecovery.IsRestoring && !closingPending && Send.CanChoose && DroppedFiles(e) is not null ? DragDropEffects.Copy : DragDropEffects.None;
+        e.Effects = CanAcceptFileDrop(e) &&
+            (e.Data.GetDataPresent(DataFormats.FileDrop) || VirtualFileDrop.IsSupported(e.Data))
+            ? DragDropEffects.Copy : DragDropEffects.None;
         e.Handled = true;
     }
+
     private async void FileDrop(object sender, DragEventArgs e)
     {
         e.Handled = true;
-        if (wifiRecovery.IsRestoring || closingPending || !Send.CanChoose || DroppedFiles(e) is not { } paths) return;
+        e.Effects = DragDropEffects.None;
+        if (!CanAcceptFileDrop(e)) return;
+        var paths = e.Data.GetDataPresent(DataFormats.FileDrop) ? e.Data.GetData(DataFormats.FileDrop) as string[] : null;
+        if (paths is not { Length: > 0 })
+        {
+            if (!VirtualFileDrop.IsSupported(e.Data)) return;
+            importingDroppedFiles = true;
+            try { paths = virtualFiles.Stage(e.Data, Send.SendFiles.Count); }
+            catch (Exception error) when (error is COMException or IOException or InvalidDataException or UnauthorizedAccessException)
+            {
+                Debug.WriteLine(error);
+                MessageBox.Show(this, UiText.DropFileImportError, Title, MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+            finally { importingDroppedFiles = false; }
+        }
+        if (!CanAcceptFileDrop(e)) return;
+        e.Effects = DragDropEffects.Copy;
         TransferTabs.SelectedIndex = (int)TransferMode.Send;
         await SetSendFiles(Send.WithAdditionalFiles(paths));
     }
@@ -316,7 +386,7 @@ public partial class MainWindow : Window
     }
     private void WindowClosing(object? sender, CancelEventArgs e)
     {
-        if (wifiRecovery.IsRunning) { e.Cancel = true; return; }
+        if (wifiRecovery.IsRunning || importingDroppedFiles) { e.Cancel = true; return; }
         placementOnClose = WindowPlacement.Capture(this);
         if (session == 0 || allowClose) return;
         if (!closeConfirmed && Native.DD_Value(session, TransferMode.Send, ValueKind.ConfirmClose) == 1)
@@ -332,10 +402,13 @@ public partial class MainWindow : Window
     }
     private void WindowClosed(object? sender, EventArgs e)
     {
+        closed = true;
+        ContentRendered -= InitializeNative;
         pendingSendFiles = null;
         WindowPlacement.Save(placementOnClose);
         timer.Stop();
-        receiveNotifications.Dispose();
+        receiveNotifications?.Dispose();
         if (session != 0 && Native.DD_Destroy(session) == 1) session = 0;
+        if (session == 0) virtualFiles.RemoveUnused([]);
     }
 }

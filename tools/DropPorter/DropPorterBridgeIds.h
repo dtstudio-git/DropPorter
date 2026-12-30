@@ -52,6 +52,7 @@ enum class ValueKind : int
     SendCompleted = 17,
     KeepRadio = 18,
     RestoringRadio = 19,
+    PollRequired = 20,
 };
 
 enum class TextField : int

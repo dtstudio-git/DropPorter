@@ -15,7 +15,7 @@ Drop Porter supports two USB Wi-Fi adapters: the Archer TX10UB Nano and the Arch
 
 ## Download for Windows
 
-[Download Drop Porter 0.3.0 for Windows x64 (ZIP)](https://github.com/dtstudio-git/DropPorter/releases/download/v0.3.0/DropPorter-0.3.0-Windows-x64.zip)
+[Download Drop Porter 0.3.1 for Windows x64 (ZIP)](https://github.com/dtstudio-git/DropPorter/releases/download/v0.3.1/DropPorter-0.3.1-Windows-x64.zip)
 
 Extract the ZIP, plug the Wi-Fi adapter into your PC, and run `DropPorter.exe`. See [Setup and driver instructions (Japanese)](docs/DropPorter_Readme.txt) for details.
 

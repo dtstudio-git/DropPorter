@@ -32,6 +32,7 @@
 #include "DropPorterLifecycle.h"
 #include "DropPorterDiscoveryTiming.h"
 #include "DropPorterRequestFile.h"
+#include "DropPorterSessionFiles.h"
 #include "DropPorterSendSelection.h"
 #include "DropPorterReceiveOffer.h"
 #include "DropPorterTargetFiles.h"
@@ -1187,6 +1188,7 @@ private:
     TransferResultDisplay result_;
     supervisor::Phase phase_ = supervisor::Phase::Unknown;
     UniqueHandle childProcess_;
+    UniqueHandle requestLock_;
     bool running_ = false;
     bool cancellationRequested_ = false;
     bool otherModeBusy_ = false;
@@ -1230,7 +1232,9 @@ public:
 
 class ReceiverController {
 public:
-    ReceiverController(ShareLifecycle& lifecycle, TransferView& view, UiLanguage language = UiLanguage::Japanese);
+    ReceiverController(ShareLifecycle& lifecycle, TransferView& view, UiLanguage language = UiLanguage::Japanese,
+        bool deferFolder = false);
+    void LoadReceiveFolder();
 private:
     const UiLanguage language_;
     ShareLifecycle& lifecycle_;
@@ -1257,6 +1261,7 @@ private:
     std::wstring currentStatus_ = Localize(language_, L"待ち受けを開始すると、この子機のWi-Fi接続が切れます。", L"Wi-Fi disconnects on this adapter when you start listening.");
     std::wstring currentDetails_;
     UniqueHandle childProcess_;
+    UniqueHandle requestLock_;
     bool running_ = false;
     bool cancellationRequested_ = false;
     bool decisionSubmitted_ = false;

@@ -2,10 +2,13 @@
   <PropertyGroup>
     <OutputType>WinExe</OutputType><TargetFramework>net10.0-windows10.0.19041.0</TargetFramework><UseWPF>true</UseWPF><Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings><PlatformTarget>x64</PlatformTarget><AssemblyName>DropPorter</AssemblyName><ApplicationManifest>app.manifest</ApplicationManifest><ApplicationIcon>DropPorter.ico</ApplicationIcon>
     <Product>Drop Porter</Product>
-    <Version>0.3.0</Version>
+    <StartupObject>DropPorter.Wpf.Program</StartupObject>
+    <Version>0.3.1</Version>
     <AssemblyTitle>Drop Porter</AssemblyTitle>
     <WindowsPackageType>None</WindowsPackageType>
     <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <!-- Only receive notifications use the SDK. Run its initializer after first render. -->
+    <WindowsAppSdkAutoInitialize>false</WindowsAppSdkAutoInitialize>
     <EnableMsixTooling Condition="'$(PublishSingleFile)' == 'true'">true</EnableMsixTooling>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <AppendRuntimeIdentifierToOutputPath>false</AppendRuntimeIdentifierToOutputPath>
@@ -22,7 +25,7 @@
   <ItemGroup Condition="'$(PublishSingleFile)' == 'true'">
     <Content Update="..\..\tools\x64\DropPorterRuntime\Release\DropPorterRuntime.exe;..\..\tools\x64\Tx10ubProbe\AwdlFormat\Release\Tx10ubProbe.exe;..\..\tools\x64\Tx10ubReceiveWorker\Release\Tx10ubReceiveWorker.exe" CopyToPublishDirectory="Never" />
   </ItemGroup>
-  <ItemGroup><Resource Include="DropPorter.ico" /></ItemGroup>
+  <ItemGroup><Resource Include="DropPorter.ico;DropPorter.png" /></ItemGroup>
   <Target Name="CopyRuntimeLicenses" AfterTargets="Publish" Condition="'$(SelfContained)' == 'true' and '$(PublishSingleFile)' == 'true'">
     <ItemGroup>
       <NetCoreRuntimePack Include="@(ResolvedRuntimePack->WithMetadataValue('FrameworkName', 'Microsoft.NETCore.App'))" />

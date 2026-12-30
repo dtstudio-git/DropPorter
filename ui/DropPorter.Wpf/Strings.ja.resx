@@ -5,12 +5,14 @@
   <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
   <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
   <data name="SendTab" xml:space="preserve"><value>送信</value></data>
+  <data name="FindDevices" xml:space="preserve"><value>送信先を探す</value></data>
   <data name="ReceiveTab" xml:space="preserve"><value>受信</value></data>
   <data name="Settings" xml:space="preserve"><value>設定</value></data>
   <data name="Files" xml:space="preserve"><value>ファイル</value></data>
   <data name="SendFiles" xml:space="preserve"><value>送信するファイル</value></data>
   <data name="CheckingSize" xml:space="preserve"><value>サイズを確認中…</value></data>
   <data name="DropFilesHint" xml:space="preserve"><value>ファイルを選ぶか、ここへドラッグしてください。</value></data>
+  <data name="DropFileImportError" xml:space="preserve"><value>ドロップした項目は追加されませんでした。ZIP の場合は、展開してからファイルを選び直してください。</value></data>
   <data name="AddFiles" xml:space="preserve"><value>追加</value></data>
   <data name="AddSendFiles" xml:space="preserve"><value>送信するファイルを追加</value></data>
   <data name="ChooseFiles" xml:space="preserve"><value>ファイルを選ぶ</value></data>

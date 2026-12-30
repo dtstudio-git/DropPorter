@@ -15,7 +15,7 @@ Windows PCとiPhoneなどのAirDrop対応機器の間で、写真や動画、書
 
 ## ダウンロード
 
-[DropPorter-0.3.0-Windows-x64.zip（Windows x64）](https://github.com/dtstudio-git/DropPorter/releases/download/v0.3.0/DropPorter-0.3.0-Windows-x64.zip) をダウンロードできます。
+[DropPorter-0.3.1-Windows-x64.zip（Windows x64）](https://github.com/dtstudio-git/DropPorter/releases/download/v0.3.1/DropPorter-0.3.1-Windows-x64.zip) をダウンロードできます。
 
 ZIPを展開し、子機をPCに接続してから `DropPorter.exe` を起動してください。詳しい起動手順とドライバーの案内は [DropPorter_Readme.txt](docs/DropPorter_Readme.txt) を参照してください。
 

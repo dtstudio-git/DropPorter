@@ -51,6 +51,7 @@ internal enum ValueKind : int
     SendCompleted = 17,
     KeepRadio = 18,
     RestoringRadio = 19,
+    PollRequired = 20,
 }
 
 internal enum TextField : int

@@ -117,7 +117,8 @@ struct Session {
     View sendView{*this},receiveView{*this};
     // A windowless send has no subsequent transfers. Its runtime restores Wi-Fi before it reports completion.
     SenderController send{lifecycle,sendView,owner!=nullptr,language};
-    ReceiverController receive{lifecycle,receiveView,language};
+    ReceiverController receive{lifecycle,receiveView,language,true};
+    bool receiveInitialized=false;
     bool closeReady=false;
     int resultTab=-1;
     unsigned resultRevision=0;
@@ -134,7 +135,7 @@ struct Session {
     bool restoreLaunchFailed=false;
     bool restoreViaBroker=false;
     WORD recoveryTag=0;
-    bool restoreCheckDue=true;
+    bool restoreCheckDue=false; // A new session cannot have kept the radio yet.
     enum class ReceiveHandoff { None, Stopping, Ready };
     ReceiveHandoff receiveHandoff=ReceiveHandoff::None;
     bool receiveBlockedSend=false;
@@ -152,16 +153,20 @@ struct Session {
         sendView.text[static_cast<size_t>(TextField::Cancel)]=Localize(language, L"キャンセル", L"Cancel");
         sendView.text[static_cast<size_t>(TextField::Status)]=send.Status();
         sendView.enabled[static_cast<size_t>(TextField::PrimaryAction)]=sendView.enabled[static_cast<size_t>(TextField::Cancel)]=sendView.enabled[static_cast<size_t>(TextField::Target)]=false;
+    }
+    void EnsureReceive() {
+        if(receiveInitialized) return;
+        receive.LoadReceiveFolder();
         receiveView.text[static_cast<size_t>(TextField::FilePath)]=receive.ReceiveFolder();
-        receiveView.text[static_cast<size_t>(TextField::Status)]=receive.Status();
-        receive.RefreshControls();
+        receive.SetOtherModeBusy(lifecycle.active==Operation::Send||lifecycle.active==Operation::Restore);
+        receiveInitialized=true;
     }
     void Availability() {
         // A receive that only waits for a sender gives way to a send.
         const bool receiveBlocksSend=lifecycle.active==Operation::Receive && !receive.CanYieldToSend();
         if(receiveHandoff==ReceiveHandoff::Stopping) send.WaitForReceiveStop();
         else send.SetOtherModeBusy(receiveBlocksSend||lifecycle.active==Operation::Restore);
-        receive.SetOtherModeBusy(lifecycle.active==Operation::Send||lifecycle.active==Operation::Restore);
+        if(receiveInitialized) receive.SetOtherModeBusy(lifecycle.active==Operation::Send||lifecycle.active==Operation::Restore);
     }
     bool RequestClose() {
         if(lifecycle.active==Operation::None && depth==0) {
@@ -192,6 +197,7 @@ void View::OperationFinished(Operation operation,bool restored) {
     const bool finishingHandoff=operation==Operation::Receive && session.receiveHandoff==Handoff::Stopping;
     session.closeReady=session.lifecycle.Finish(restored);
     session.restoreCheckDue=true;
+    session_files::RemoveUnusedRequests(UserSessionDirectory());
     if(finishingHandoff)
         session.receiveHandoff=restored && !closeWasRequested ? Handoff::Ready : Handoff::None;
     // The finished transfer may have kept its state; restore it before closing.
@@ -407,6 +413,7 @@ bool RecordResolvedRecovery(const std::filesystem::path& request) {
 void Session::FinishRestore(bool restored,int exitCode) {
     if(restored) {
         (void)RecordResolvedRecovery(restoreRequest);
+        session_files::RemoveUnusedRequests(UserSessionDirectory());
     } else {
         // A failed restore turns the kept state into a regular Wi-Fi recovery case.
         const auto result=std::string(supervisor::FailureReasonKey)+'='+supervisor::RecoveryFailureReason(exitCode)+'\n';
@@ -471,7 +478,20 @@ extern "C" __declspec(dllexport) void DD_ApplySendFiles(void* handle, void* sele
         catch (...) {}
     }
 }
-// All calls belong to the creating STA/UI thread. Text pointers remain valid until
+// Independent of Session. Runs once in the background when the app starts.
+extern "C" __declspec(dllexport) void DD_RemoveUnusedRequests() noexcept {
+    session_files::RemoveUnusedRequests(UserSessionDirectory());
+}
+// Independent of Session. The caller copies the result on the same worker thread.
+extern "C" __declspec(dllexport) const wchar_t* DD_FindPendingWifiRecovery() noexcept {
+    try {
+        thread_local std::wstring result;
+        const auto path=FindPendingWifiRecovery(UserSessionDirectory(),GetCurrentProcessId(),RecoveryAdapterPresent);
+        result=path?path->wstring():L"";
+        return result.c_str();
+    } catch (...) {return L"";}
+}
+// All session calls belong to the creating STA/UI thread. Text pointers remain valid until
 // the next command; the managed adapter copies them before making another call.
 extern "C" __declspec(dllexport) void* DD_CreateLocalized(HWND owner, int useEnglish) noexcept {
     const auto language = useEnglish ? UiLanguage::English : UiLanguage::Japanese;
@@ -502,6 +522,7 @@ extern "C" __declspec(dllexport) int DD_Command(void* handle,int modeId,int comm
         }
     } scope(*s);
     try {
+        if(mode==TransferMode::Receive || command==BridgeCommand::OpenFolder) s->EnsureReceive();
         auto& view=mode==TransferMode::Send?s->sendView:s->receiveView;
         const auto openReceiveFolder = [&](const wchar_t* folder) {
             if (*folder && reinterpret_cast<INT_PTR>(ShellExecuteW(s->owner, L"open", folder, nullptr, nullptr, SW_SHOWNORMAL)) <= 32)
@@ -587,7 +608,9 @@ extern "C" __declspec(dllexport) int DD_Command(void* handle,int modeId,int comm
             if (mode != TransferMode::Send || !path) return -1;
             const std::filesystem::path request(path);
             if (!request.is_absolute() || request.filename() != request_file::FileName) return -1;
-            return RecordResolvedRecovery(request) ? 1 : 0;
+            const bool recorded = RecordResolvedRecovery(request);
+            session_files::RemoveUnusedRequests(UserSessionDirectory());
+            return recorded ? 1 : 0;
         }
         case BridgeCommand::DismissRecovery:
         case BridgeCommand::RecordRecoveryFailure: {
@@ -641,7 +664,8 @@ extern "C" __declspec(dllexport) int DD_Command(void* handle,int modeId,int comm
 }
 extern "C" __declspec(dllexport) int DD_Value(void* handle,int modeId,int kind,int field) noexcept {
     const auto mode=static_cast<TransferMode>(modeId);
-    const auto* s=Checked(handle);if(!s || !IsTransferMode(mode))return -1;
+    auto* s=Checked(handle);if(!s || !IsTransferMode(mode))return -1;
+    if(mode==TransferMode::Receive) {try {s->EnsureReceive();} catch(...) {return -1;}}
     const auto& v=mode==TransferMode::Send?s->sendView:s->receiveView;
     switch(static_cast<ValueKind>(kind)) {
     case ValueKind::ControlEnabled:return field>=0&&field<ControlFieldCount?v.enabled[static_cast<size_t>(field)]:0;
@@ -667,20 +691,26 @@ extern "C" __declspec(dllexport) int DD_Value(void* handle,int modeId,int kind,i
     case ValueKind::SendCompleted: return mode==TransferMode::Send && s->send.SendCompleted();
     case ValueKind::KeepRadio: return KeepRadioPreference();
     case ValueKind::RestoringRadio: return s->lifecycle.active==Operation::Restore;
+    case ValueKind::PollRequired: return s->lifecycle.active!=Operation::None || s->pendingLaunch ||
+        s->restoreCheckDue || s->receiveHandoff!=Session::ReceiveHandoff::None || s->closeReady;
     default:return -1;
     }
 }
 extern "C" __declspec(dllexport) const wchar_t* DD_Text(void* handle,int modeId,int fieldId,int index) noexcept {
     const auto mode=static_cast<TransferMode>(modeId);
     auto* s=Checked(handle);if(!s || !IsTransferMode(mode))return L"";
+    if(mode==TransferMode::Receive) {try {s->EnsureReceive();} catch(...) {return L"";}}
     auto& v=mode==TransferMode::Send?s->sendView:s->receiveView;
     const auto field=static_cast<TextField>(fieldId);
     if (mode == TransferMode::Send && field == TextField::RecoveryFailureMessage)
         return RecoveryFailureText(supervisor::RecoveryFailureReason(index), s->language);
     if (mode==TransferMode::Send && (field==TextField::RecoveryRequestPath || field==TextField::RuntimePath)) {
         try {
-            const auto path=field==TextField::RecoveryRequestPath?FindPendingWifiRecovery(UserSessionDirectory(),GetCurrentProcessId(),RecoveryAdapterPresent):FindRuntimeExecutable();
-            s->recoveryText=path?path->wstring():L"";
+            if (field==TextField::RecoveryRequestPath) s->recoveryText=DD_FindPendingWifiRecovery();
+            else {
+                const auto path=FindRuntimeExecutable();
+                s->recoveryText=path?path->wstring():L"";
+            }
             return s->recoveryText.c_str();
         } catch (...) {return L"";}
     }

@@ -7,6 +7,14 @@ internal sealed class WifiRecovery
 {
     private string request = "";
     private bool snoozed;
+    private Task<string>? initialScan;
+
+    internal void EnsureInitialScan() => initialScan ??= Task.Run(() =>
+    {
+        Native.DD_RemoveUnusedRequests();
+        return Native.FindPendingWifiRecovery();
+    });
+    internal bool InitialScanReady => initialScan is { IsCompleted: true };
 
     internal bool IsRunning { get; private set; }
     internal bool IsTransferActive { get; private set; }
@@ -18,7 +26,12 @@ internal sealed class WifiRecovery
 
     internal void RefreshRequest(nint session)
     {
-        var next = Native.Text(session, TransferMode.Send, TextField.RecoveryRequestPath);
+        initialScan = null;
+        SetRequest(Native.Text(session, TransferMode.Send, TextField.RecoveryRequestPath));
+    }
+
+    private void SetRequest(string next)
+    {
         if (request == next) return;
         request = next;
         Message = "";
@@ -29,6 +42,14 @@ internal sealed class WifiRecovery
     internal void RefreshTransferState(nint session)
     {
         var transferActive = Native.DD_Value(session, TransferMode.Send, ValueKind.TransferActive) == 1;
+        // A transfer or device refresh supersedes the startup snapshot.
+        if (transferActive) initialScan = null;
+        if (initialScan is { IsCompleted: true } scan)
+        {
+            initialScan = null;
+            if (scan.IsCompletedSuccessfully) SetRequest(scan.Result);
+            else RefreshRequest(session);
+        }
         if (IsTransferActive && !transferActive)
         {
             RefreshRequest(session);
