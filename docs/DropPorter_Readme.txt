@@ -5,7 +5,7 @@ Drop Porter 0.3.1 for Windows x64
     TP-Link Archer TX10UB Nano
       5001.19.113.1（日本向け）
       https://www.tp-link.com/jp/support/download/archer-tx10ub-nano/
-      5001.19.113.1（米国向け 20240621版）
+      5001.19.113.1（米国向け 20240621バージョン）
       https://www.tp-link.com/us/support/download/archer-tx10ub-nano/v1.60/
     TP-Link Archer TX20U Nano V1
       5001.19.128.4、5001.19.128.1、5001.19.113.2

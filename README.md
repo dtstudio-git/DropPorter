@@ -10,7 +10,7 @@ Windows PCとiPhoneなどのAirDrop対応機器の間で、写真や動画、書
 
 | Wi-Fi子機 | 純正ドライバーのバージョン |
 | --- | --- |
-| [TP-Link Archer TX10UB Nano](https://www.tp-link.com/jp/support/download/archer-tx10ub-nano/) | 5001.19.113.1（[日本向け](https://www.tp-link.com/jp/support/download/archer-tx10ub-nano/)）<br>5001.19.113.1（[米国向け 20240621版](https://www.tp-link.com/us/support/download/archer-tx10ub-nano/v1.60/)） |
+| [TP-Link Archer TX10UB Nano](https://www.tp-link.com/jp/support/download/archer-tx10ub-nano/) | 5001.19.113.1（[日本向け](https://www.tp-link.com/jp/support/download/archer-tx10ub-nano/)）<br>5001.19.113.1（[米国向け 20240621バージョン](https://www.tp-link.com/us/support/download/archer-tx10ub-nano/v1.60/)） |
 | [TP-Link Archer TX20U Nano V1](https://www.tp-link.com/jp/support/download/archer-tx20u-nano/) | 5001.19.128.4、5001.19.128.1、5001.19.113.2 |
 
 ## ダウンロード
